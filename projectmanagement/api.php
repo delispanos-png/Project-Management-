@@ -5012,6 +5012,8 @@ function cnp_guest_actions()
 function cnp_open_actions()
 {
     return [
+        // «Τι χειρίστηκα σήμερα» — ΜΟΝΟ τα δικά μου (ο server φιλτράρει με το $adminId)
+        'myday_done',
         // σύνδεση/σφυγμός
         'boot', 'version', 'presence_sweep', 'topstats', 'notifs', 'notif_read', 'push_pubkey', 'push_subscribe',
         // καταγραφή σφάλματος οθόνης στο error_log — αφορά τον ίδιο τον χρήστη, δεν γράφει στη βάση
@@ -20981,6 +20983,85 @@ case 'supervised':                      // 👁 Επιβλέπω: οι εργα�
     out(['tasks' => $outSv, 'which' => $which,
         'counts' => ['open' => (int) Capsule::table('mod_cpm_tasks')->where('created_by', $adminId)->whereNotIn('status_id', $doneSv)->count(),
                      'done' => (int) Capsule::table('mod_cpm_tasks')->where('created_by', $adminId)->whereIn('status_id', $doneSv)->count()]]);
+
+case 'myday_done':
+    /* «ΤΙ ΧΕΙΡΙΣΤΗΚΑ ΣΗΜΕΡΑ» (07/12/2026) — μπλοκ της Μέρας μου. ΜΟΝΟ τα δικά μου: όλα τα
+       ερωτήματα κρέμονται από το $adminId, δεν δέχεται «για ποιον». Τρεις πηγές:
+       χρόνος (timelogs), κινήσεις σε εργασίες (activity) και απαντήσεις σε tickets —
+       και όσες έφυγαν ως «Support Team» (mod_cpm_ticket_alias κρατά τον πραγματικό). */
+    $mdD0 = date('Y-m-d 00:00:00');
+    $mdT = [];
+    $mdTouch = function ($tid) use (&$mdT) {
+        if (!isset($mdT[$tid])) { $mdT[$tid] = ['mins' => 0, 'run' => false, 'closed' => false, 'acts' => 0, 'last' => '']; }
+    };
+    foreach (Capsule::table('mod_cpm_timelogs')->where('admin_id', $adminId)
+            ->where(function ($q) use ($mdD0) { $q->where('created_at', '>=', $mdD0)->orWhere('running', 1); })
+            ->get(['task_id', 'minutes', 'running', 'started_at', 'created_at']) as $l) {
+        $tid = (int) $l->task_id; if (!$tid) { continue; }
+        $mdTouch($tid);
+        if ($l->running) {
+            /* Μόνο το σημερινό κομμάτι ενός χρονομέτρου που ξεκίνησε χθες. */
+            $from = max(strtotime((string) $l->started_at), strtotime($mdD0));
+            $mdT[$tid]['mins'] += max(0, (int) round((time() - $from) / 60));
+            $mdT[$tid]['run'] = true;
+            $mdT[$tid]['last'] = max($mdT[$tid]['last'], date('Y-m-d H:i:s'));
+        } else {
+            $mdT[$tid]['mins'] += (int) $l->minutes;
+            $mdT[$tid]['last'] = max($mdT[$tid]['last'], (string) $l->created_at);
+        }
+    }
+    foreach (Capsule::table('mod_cpm_activity')->where('admin_id', $adminId)->where('created_at', '>=', $mdD0)
+            ->whereNotNull('task_id')->where('task_id', '>', 0)
+            ->selectRaw('task_id, COUNT(*) n, MAX(created_at) last')->groupBy('task_id')->get() as $a) {
+        $tid = (int) $a->task_id; $mdTouch($tid);
+        $mdT[$tid]['acts'] += (int) $a->n;
+        $mdT[$tid]['last'] = max($mdT[$tid]['last'], (string) $a->last);
+    }
+    foreach (Capsule::table('mod_cpm_tasks')->where('completed_by', $adminId)->where('completed_at', '>=', $mdD0)
+            ->get(['id', 'completed_at']) as $c) {
+        $tid = (int) $c->id; $mdTouch($tid);
+        $mdT[$tid]['closed'] = true;
+        $mdT[$tid]['last'] = max($mdT[$tid]['last'], (string) $c->completed_at);
+    }
+    $mdTasks = [];
+    if ($mdT) {
+        $mdRows = Capsule::table('mod_cpm_tasks as t')->leftJoin('mod_cpm_projects as p', 'p.id', '=', 't.project_id')
+            ->whereIn('t.id', array_keys($mdT))->get(['t.id', 't.title', 't.status_id', 'p.name as pname'])->keyBy('id');
+        foreach ($mdT as $tid => $x) {
+            $r = $mdRows[$tid] ?? null; if (!$r) { continue; }
+            $mdTasks[] = ['id' => $tid, 'title' => (string) $r->title, 'status' => (int) $r->status_id,
+                'project' => $r->pname ? cnp_pn($r->pname) : '', 'mins' => $x['mins'], 'running' => $x['run'],
+                'closed' => $x['closed'], 'acts' => $x['acts'], 'last' => $x['last']];
+        }
+        usort($mdTasks, function ($a, $b) { return strcmp($b['last'], $a['last']); });
+    }
+    /* Tickets: οι απαντήσεις γράφουν ΟΝΟΜΑ, όχι id — ίδια ταύτιση με τη Δραστηριότητα. */
+    $mdMe = Capsule::table('tbladmins')->where('id', $adminId)->first(['firstname', 'lastname', 'username']);
+    $mdNames = array_values(array_filter([trim(($mdMe->firstname ?? '') . ' ' . ($mdMe->lastname ?? '')), (string) ($mdMe->username ?? '')]));
+    $mdAlias = Capsule::table('mod_cpm_ticket_alias')->where('real_admin_id', $adminId)
+        ->where('created_at', '>=', $mdD0)->pluck('reply_id')->all();
+    $mdTk = [];
+    if ($mdNames || $mdAlias) {
+        foreach (Capsule::table('tblticketreplies as r')->join('tbltickets as tk', 'tk.id', '=', 'r.tid')
+                ->where('r.date', '>=', $mdD0)
+                ->where(function ($q) use ($mdNames, $mdAlias) {
+                    if ($mdNames) { $q->whereIn('r.admin', $mdNames); }
+                    if ($mdAlias) { $q->orWhereIn('r.id', $mdAlias); }
+                })
+                ->get(['r.id', 'r.date', 'tk.id as tkid', 'tk.tid as tnum', 'tk.title', 'tk.status']) as $rr) {
+            $k = (int) $rr->tkid;
+            if (!isset($mdTk[$k])) { $mdTk[$k] = ['id' => $k, 'tid' => (string) $rr->tnum, 'title' => (string) $rr->title,
+                'status' => (string) $rr->status, 'replies' => 0, 'last' => '']; }
+            $mdTk[$k]['replies']++;
+            $mdTk[$k]['last'] = max($mdTk[$k]['last'], (string) $rr->date);
+        }
+    }
+    $mdTk = array_values($mdTk);
+    usort($mdTk, function ($a, $b) { return strcmp($b['last'], $a['last']); });
+    out(['ok' => true, 'tasks' => $mdTasks, 'tickets' => $mdTk, 'totals' => [
+        'mins' => array_sum(array_column($mdTasks, 'mins')), 'tasks' => count($mdTasks),
+        'closed' => count(array_filter($mdTasks, function ($t) { return $t['closed']; })),
+        'replies' => array_sum(array_column($mdTk, 'replies'))]]);
 
 case 'client_err':
     /* Σφάλμα JS από τον browser χειριστή → error_log, για να βρίσκεται η αιτία (cnpFatal στο app.js). */

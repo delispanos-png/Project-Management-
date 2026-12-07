@@ -5536,3 +5536,9 @@ a.sitem:focus-visible,a.tab:focus-visible{outline:2px solid var(--brand);outline
 .tk-person:not(.open) > .tk-person-b{display:none}
 .tk-addc{cursor:pointer;border:1px dashed var(--line);background:transparent;color:var(--brand);font-weight:700}
 .tk-addc:hover{background:var(--brand-soft);border-color:var(--brand)}
+
+/* «Τι χειρίστηκα σήμερα» στη Μέρα μου (07/12/2026) */
+.mdn-ic{flex:none;width:16px;text-align:center;color:var(--mut)}
+.mdn-ic svg{width:13px;height:13px}
+.mdn-n{flex:none;font-size:11.5px;white-space:nowrap}
+.mdn-done{text-decoration:line-through;text-decoration-color:var(--mut);opacity:.75}

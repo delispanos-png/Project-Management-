@@ -7208,6 +7208,8 @@ async function vMyDay() {
     ov: () => (overruns.length ? sec('ov', 'Υπερβάσεις ομάδας', 'πάνω από την εκτίμηση ' + esc(String(ovr.pct || 10)) + '%', overruns.length, ovBody, {ic: I.alert, collapsed: true}) : ''),
     /* ΑΚΥΡΩΣΕΙΣ. Το περιεχόμενο έρχεται μετά (δες mydCancels): δεν κρατάμε τη
        μέρα πίσω για ένα ερώτημα που αφορά λίγους. */
+    done: () => sec('done', 'Τι χειρίστηκα σήμερα', 'μόνο τα δικά σου', null,
+      '<div id="mydDone" data-async class="mut" style="font-size:12.5px">φόρτωση…</div>', {ic: I.checkSquare || I.check}),
     cancels: () => sec('cancels', 'Ακυρώσεις υπηρεσιών', 'τι ζητήθηκε και αν έκλεισε', null,
       '<div id="mydCn" data-async class="mut" style="font-size:12.5px">φόρτωση…</div>', {ic: I.alert}),
   };
@@ -7240,6 +7242,7 @@ async function vMyDay() {
   cnpWireDash($('#content'));
   cnpGreet(d.greet);          // μία φορά την ημέρα — ο server αποφασίζει πότε
   mydCancels();
+  mydDone();
   /* Το κουτί των κλήσεων είναι το ΙΔΙΟ με της οθόνης «Καταγραφές κλήσεων» — μία
      υλοποίηση, δύο θέσεις. Μετά τον χαρακτηρισμό ξαναζωγραφίζεται η μέρα. */
   if ($('#mydCalls') && window.CNP.clPending) {
@@ -8171,6 +8174,37 @@ function cnpWireDash(root) {
  *
  * Η ΕΝΕΡΓΕΙΑ δεν γίνεται από εδώ: οι υπηρεσίες ζουν στο cloudonadminpanel.
  */
+/**
+ * «Τι χειρίστηκα σήμερα» (07/12/2026): εργασίες που δούλεψα (χρόνος, κινήσεις, ✔ όσες
+ * έκλεισα) και tickets που απάντησα. Το περιεχόμενο έρχεται μετά, ώστε να μην
+ * καθυστερεί η μέρα. Κλικ → η εργασία / το ticket.
+ */
+async function mydDone() {
+  const box = $('#mydDone');
+  if (!box) { return; }
+  const d = await api('myday_done', {}).catch(() => null);
+  if (!$('#mydDone')) { return; }
+  if (!d) { box.innerHTML = '<span class="mut">Δεν φορτώθηκε.</span>'; return; }
+  const ts = d.tasks || [], tk = d.tickets || [], tt = d.totals || {};
+  if (!ts.length && !tk.length) { box.innerHTML = '<span class="mut">Τίποτα ακόμη σήμερα.</span>'; return; }
+  const bits = [];
+  if (tt.mins) { bits.push(fmtMin(tt.mins)); }
+  if (tt.tasks) { bits.push(tt.tasks + (tt.tasks === 1 ? ' εργασία' : ' εργασίες')); }
+  if (tt.closed) { bits.push('✔ ' + tt.closed + ' έκλεισαν'); }
+  if (tt.replies) { bits.push(tt.replies + (tt.replies === 1 ? ' απάντηση' : ' απαντήσεις') + ' σε tickets'); }
+  box.innerHTML = `<div class="myd-lbl">${bits.join(' · ')}</div>`
+    + ts.map(t => `<div class="myd-row mdn-row" data-mdt="${t.id}" title="${esc(t.project ? t.project + ' — ' : '')}${esc(t.title)}">
+        <span class="mdn-ic">${t.closed ? '✔' : t.running ? '▶' : '•'}</span>
+        <span class="myd-t${t.closed ? ' mdn-done' : ''}">#${t.id} ${esc(t.title)}</span>
+        <span class="mut mdn-n">${t.mins ? fmtMin(t.mins) : (t.acts ? t.acts + (t.acts === 1 ? ' κίνηση' : ' κινήσεις') : '')}</span></div>`).join('')
+    + (tk.length ? `<div class="myd-lbl" style="margin-top:6px">Tickets</div>` + tk.map(k => `<div class="myd-row mdn-row" data-mdk="${k.id}" title="${esc(k.status)}">
+        <span class="mdn-ic">${I.ticket}</span>
+        <span class="myd-t">#${esc(k.tid)} ${esc(k.title)}</span>
+        <span class="mut mdn-n">${k.replies} ${k.replies === 1 ? 'απάντ.' : 'απαντ.'}</span></div>`).join('') : '');
+  box.querySelectorAll('[data-mdt]').forEach(el => el.onclick = () => openTask(+el.dataset.mdt));
+  box.querySelectorAll('[data-mdk]').forEach(el => el.onclick = () => openTicketQuick(+el.dataset.mdk));
+}
+
 async function mydCancels() {
   const box = $('#mydCn');
   if (!box) { return; }
@@ -8236,6 +8270,8 @@ const MYD_BLOCKS = [
   {k: 'att', col: 'main', label: 'Θέλουν εσένα'},
   {k: 'plan', col: 'main', label: 'Το πρόγραμμά μου σήμερα'},
   {k: 'queue', col: 'main', label: 'Ουρά tickets'},
+  /* (07/12/2026) Τα ΔΙΚΑ μου της ημέρας — ο server δεν δίνει ποτέ ξένα. */
+  {k: 'done', col: 'rail', label: 'Τι χειρίστηκα σήμερα'},
   {k: 'coach', col: 'rail', label: 'Καθοδήγηση'},
   {k: 'dl', col: 'rail', label: 'Προθεσμίες μπροστά'},
   {k: 'sup', col: 'rail', label: 'Επιβλέπω — τα ανέθεσα εγώ'},
