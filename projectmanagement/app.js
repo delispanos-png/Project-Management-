@@ -7036,7 +7036,7 @@ async function vMyDay() {
     <span class="myd-t"><b>${esc(a.title)}</b>${a.sub ? `<span class="mut"> · ${esc(a.sub)}</span>` : ''}${attMeta(a)}</span>
     <span class="myd-a">${a.done ? `<button class="btn btn-sm btn-o" data-attdone="${i}" title="Τακτοποιήθηκε — φεύγει από εδώ">✓</button>` : ''}
       ${a.alt ? `<button class="btn btn-sm btn-o" data-attalt="${i}" title="${esc(a.altT || '')}">${a.alt}</button>` : ''}
-      <button class="btn btn-sm btn-p" data-attgo="${i}">${esc(a.act)}</button></span></div>`;
+      <button class="btn btn-sm ${i === 0 ? 'btn-p' : 'btn-o'}" data-attgo="${i}">${esc(a.act)}</button></span></div>`;
   /* 🎥 Σύνδεσμος συμμετοχής (16/10/2026): ενεργός 5΄ πριν την έναρξη και όσο κρατά — ο server
      λέει πότε (joinOpen/joinFrom). Πριν από αυτό φαίνεται «από ΩΩ:ΛΛ», ώστε να ξέρεις ότι υπάρχει. */
   const joinA = (e, cls, label) => `<a class="btn btn-sm ${cls}" href="${esc(e.join)}"${/^https?:/i.test(e.join) ? ' target="_blank" rel="noopener"' : ''}
@@ -7112,15 +7112,11 @@ async function vMyDay() {
         : nowEv ? `<div class="myd-now"><span class="myd-now-k">📅 Τώρα</span><b class="myd-now-t" data-cal="${nowEv.id}">${esc(nowEv.title)}</b><span class="myd-now-e">έως ${hm(nowEv.end)}</span>${nowEv.join && nowEv.joinOpen ? joinA(nowEv, 'btn-p', '🎥 Μπες') : ''}</div>`
         : `<div class="myd-now idle"><span class="myd-now-k">Δεν τρέχει χρόνος</span><span class="mut">διάλεξε από το πρόγραμμα και πάτα ▶ — ο χρόνος που δεν ξεκινά, δεν καταγράφεται</span></div>`}
     </div>
-    <button class="btn btn-p myd-next-b" id="mydNext" title="Πήγαινέ με στο επόμενο που πρέπει να πιάσω (n)">▶ Επόμενο</button>
-    <button class="myd-kbd" id="mydLay" title="Τι βλέπω σε αυτή την οθόνη και με ποια σειρά">⚙</button>
-    <button class="myd-kbd" id="mydKbd" title="Συντομεύσεις πληκτρολογίου (?)">⌨</button>
-    <div class="myd-hero-r">
-      <div class="myd-kpi">${ring(doneN, doneN + planTasks.length)}<div class="myd-kpi-l">έγιναν<br>σήμερα</div></div>
-      <div class="myd-kpi"><div class="myd-kpi-n">${fmtMin(st.minsToday || 0)}</div><div class="myd-kpi-l">χρόνος<br>σήμερα</div></div>
-      <div class="myd-kpi"><div class="myd-kpi-n" style="color:${att.length ? 'var(--bad)' : 'var(--ok)'}">${att.length}</div><div class="myd-kpi-l">θέλουν<br>εσένα</div></div>
-      <div class="myd-kpi"><div class="myd-kpi-n">${st.tasks || 0}</div><div class="myd-kpi-l">ανοιχτές<br>εργασίες</div></div>
-    </div></div>`;
+    <div class="myd-acts">
+      <button class="btn btn-p myd-next-b" id="mydNext" title="Πήγαινέ με στο επόμενο που πρέπει να πιάσω (n)">▶ Επόμενο</button>
+      <button class="myd-kbd" id="mydLay" title="Τι βλέπω σε αυτή την οθόνη και με ποια σειρά">⚙</button>
+      <button class="myd-kbd" id="mydKbd" title="Συντομεύσεις πληκτρολογίου (?)">⌨</button>
+    </div></div>` + mydKpiStrip(d.kpi, att.length, ring);
 
   const ATT_MAX = 6;
   const attBody = att.length ? att.slice(0, ATT_MAX).map(attRow).join('') + (att.length > ATT_MAX ? `<div class="myd-more" data-ui="myd:att" data-ui-cls="show">${att.slice(ATT_MAX).map((a, i) => attRow(a, i + ATT_MAX)).join('')}</div><a class="myd-morelink" data-ui="myd:att" data-ui-toggle="myd:att"><span class="ui-when-closed">+ ${att.length - ATT_MAX} ακόμη…</span><span class="ui-when-open">Λιγότερα ▴</span></a>` : '')
@@ -7240,6 +7236,7 @@ async function vMyDay() {
     cnpReRender();
   });
   cnpWireDash($('#content'));
+  $$('#content [data-mk]').forEach(b => b.onclick = () => mydKpiOpen(b.dataset.mk, d.kpi || {}));
   cnpGreet(d.greet);          // μία φορά την ημέρα — ο server αποφασίζει πότε
   mydCancels();
   mydDone();
@@ -8203,6 +8200,65 @@ async function mydDone() {
         <span class="mut mdn-n">${k.replies} ${k.replies === 1 ? 'απάντ.' : 'απαντ.'}</span></div>`).join('') : '');
   box.querySelectorAll('[data-mdt]').forEach(el => el.onclick = () => openTask(+el.dataset.mdt));
   box.querySelectorAll('[data-mdk]').forEach(el => el.onclick = () => openTicketQuick(+el.dataset.mdk));
+}
+
+/* ═══ ΖΩΝΗ ΔΕΙΚΤΩΝ ΤΗΣ ΜΕΡΑΣ (07/12/2026) ═══════════════════════════════════════
+   Μια ματιά = πού στέκομαι. Κάθε κουτί έχει ΧΡΩΜΑ ΚΑΤΑΣΤΑΣΗΣ (κόκκινο = θέλει δράση,
+   πορτοκαλί = πρόσεξε, πράσινο = εντάξει) και με κλικ δείχνει τις ίδιες τις εργασίες.
+   Τα νούμερα έρχονται από τον server (myday.kpi) με τον κανόνα της μπάλας. */
+function mydKpiStrip(k, attN, ring) {
+  if (!k) { return ''; }
+  const w = k.waitme || {}, od = k.overdue || {}, ot = k.overtime || {}, so = k.soon || {},
+    tm = k.time || {}, dn = k.done || {}, op = k.open || {}, wt = k.waiting || {};
+  const tile = (key, ic, n, label, sub, state, extra) => `<button type="button" class="mk-tile mk-${state}" data-mk="${key}">
+      <span class="mk-top"><span class="mk-ic">${ic}</span>${extra || `<span class="mk-n">${n}</span>`}</span>
+      <span class="mk-l">${label}</span>${sub ? `<span class="mk-s">${sub}</span>` : ''}</button>`;
+  const waitN = (w.n || 0) + (w.asks || 0);
+  const tPct = tm.target ? Math.min(100, Math.round((tm.mins || 0) * 100 / tm.target)) : 0;
+  return `<div class="mk-strip">
+    ${tile('waitme', I.zap, waitN, 'με περιμένουν', [w.n ? w.n + ' με τη μπάλα' : '', w.asks ? w.asks + ' αιτήματα' : ''].filter(Boolean).join(' · ') || 'τίποτα δεν περιμένει', waitN ? 'warn' : 'ok')}
+    ${tile('overdue', I.alert, od.n || 0, 'εκπρόθεσμες', od.n ? 'πέρασε η λήξη' : 'καμία', od.n ? 'bad' : 'ok')}
+    ${tile('overtime', I.clock, ot.n || 0, 'πάνω από τον χρόνο', ot.n ? 'ξεπέρασαν την εκτίμηση' : 'όλες μέσα στην εκτίμηση', ot.n ? 'bad' : 'ok')}
+    ${tile('soon', I.calendar || I.clock, so.n || 0, 'λήγουν σήμερα/αύριο', so.today ? so.today + ' σήμερα' : (so.n ? 'αύριο' : 'καμία'), so.today ? 'warn' : 'mut')}
+    ${tile('time', I.play, '', 'χρόνος σήμερα', tm.target ? 'από ' + fmtMin(tm.target) + ' · ' + tPct + '%' : '', tPct >= 75 ? 'ok' : 'mut',
+      `<span class="mk-n">${fmtMin(tm.mins || 0)}</span><span class="mk-bar"><i style="width:${tPct}%"></i></span>`)}
+    ${tile('done', I.checkSquare || I.check, dn.today || 0, 'έκλεισα σήμερα', (dn.week || 0) + ' αυτή την εβδομάδα', dn.today ? 'ok' : 'mut')}
+    ${tile('open', I.list || I.checkSquare, op.n || 0, 'ανοιχτές μου', wt.n ? wt.n + ' περιμένουν άλλους' : '', 'mut')}
+  </div>`;
+}
+
+/** Κλικ σε κουτί: η λίστα πίσω από τον αριθμό — ή η οθόνη που τον εξηγεί. */
+function mydKpiOpen(key, k) {
+  const go2 = {time: 'time', done: 'time', open: 'list'};
+  if (go2[key] && !(k[key] || {}).list) { go(go2[key]); return; }
+  const it = k[key] || {};
+  const T = {waitme: 'Με περιμένουν — η μπάλα σε σένα', overdue: 'Εκπρόθεσμες', overtime: 'Πάνω από τον χρόνο — ξεπέρασαν την εκτίμηση',
+    soon: 'Λήγουν σήμερα και αύριο'};
+  const H = {waitme: 'Εργασίες που περιμένουν ενέργεια από σένα. Τα αιτήματα συναδέλφων είναι στα «Αιτήματα».',
+    overdue: 'Πέρασε η ημερομηνία λήξης. Κλείσ\' τες ή επαναπρογραμμάτισε ρεαλιστικά.',
+    overtime: 'Ο καταγεγραμμένος χρόνος ξεπέρασε την εκτίμηση. Ενημέρωσε την εκτίμηση ή ζήτα βοήθεια.',
+    soon: 'Ό,τι πρέπει να τελειώσει μέχρι αύριο.'};
+  const list = it.list || [];
+  const ovl = document.createElement('div');
+  ovl.className = 'ovl show'; ovl.style.zIndex = cnpTopZ() + 10;
+  ovl.innerHTML = `<div class="pal-box mk-box" role="dialog" aria-label="${esc(T[key] || '')}">
+    <div class="mk-box-h"><b>${esc(T[key] || '')}</b><span class="mk-cnt">${list.length}</span>
+      <button type="button" class="mk-x" aria-label="Κλείσιμο">✕</button></div>
+    <div class="mut mk-box-hint">${esc(H[key] || '')}</div>
+    <div class="mk-list">${list.length ? list.map(t => `<button type="button" class="mk-row" data-mkt="${t.id}">
+        <span class="tk-idc">#${t.id}</span><span class="mk-rt">${esc(t.title)}</span>${t.sub ? `<span class="mut mk-rs">${esc(t.sub)}</span>` : ''}</button>`).join('')
+      : '<div class="myd-empty">✨ Τίποτα εδώ.</div>'}</div>
+    ${key === 'waitme' && it.asks ? `<div class="mk-foot"><a class="myd-link" data-mkgo="requests">${it.asks} αιτήματα συναδέλφων →</a></div>` : ''}
+  </div>`;
+  const close = () => { ovl.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  ovl.addEventListener('click', e => {
+    if (e.target === ovl || e.target.closest('.mk-x')) { close(); return; }
+    const r = e.target.closest('[data-mkt]'); if (r) { close(); openTask(+r.dataset.mkt); return; }
+    const g = e.target.closest('[data-mkgo]'); if (g) { close(); go(g.dataset.mkgo); }
+  });
+  document.body.appendChild(ovl);
 }
 
 async function mydCancels() {
