@@ -6168,7 +6168,7 @@ case 'myday':
             Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneIds), $adminId);
     };
 
-    $overdueR = $myTasks()->whereNotNull('due_date')->where('due_date', '<', $today)->get(['id', 'title'])->all();
+    $overdueR = $myTasks()->whereNotNull('due_date')->where('due_date', '<', $today)->orderBy('due_date')->get(['id', 'title', 'due_date'])->all();
     $dueTodR  = $myTasks()->where('due_date', $today)->get(['id', 'title'])->all();
     $wipR     = cnp_scope_mine(Capsule::table('mod_cpm_tasks')->whereIn('status_id', Db::statusIds('work')), $adminId)
         ->get(['id', 'title'])->all();
@@ -6201,7 +6201,9 @@ case 'myday':
         $coach[] = ['lvl' => 'bad', 'icon' => '⏰', 'refs' => $kRef($slaOverL),
             'text' => "$slaOver ticket" . ($slaOver > 1 ? 's' : '') . " έχ" . ($slaOver > 1 ? 'ουν' : 'ει') . " ξεπεράσει το SLA — απάντησε άμεσα, προηγούνται όλων."];
     }
-    if ($overdue) {
+    /* (07/12/2026) Οι εκπρόθεσμες ΔΕΝ ξαναλέγονται εδώ: φαίνονται ήδη στον κόκκινο δείκτη
+       «εκπρόθεσμες» και, μία-μία, στο «Θέλουν εσένα». Τρίτη φορά = θόρυβος. */
+    if (false && $overdue) {
         $coach[] = ['lvl' => 'bad', 'icon' => '🔴', 'refs' => $tRef($overdueR),
             'text' => "Έχεις $overdue εκπρόθεσμ" . ($overdue > 1 ? 'ες εργασίες' : 'η εργασία') . '. Ξεκίνα από ' . ($overdue > 1 ? 'αυτές ή επαναπρογραμμάτισέ τες' : 'αυτήν ή επαναπρογραμμάτισέ την') . ' ρεαλιστικά.'];
     }
@@ -6426,7 +6428,48 @@ case 'myday':
                 'by' => $ti->created_by ? (int) $ti->created_by : 0];
         }
     }
-    out(['claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
+    /* ── ΔΕΙΚΤΕΣ ΤΗΣ ΜΕΡΑΣ (07/12/2026) ─────────────────────────────────────────
+       Η ζώνη KPI της Μέρας μου. Κάθε δείκτης φέρνει ΚΑΙ τις εργασίες του (έως 40), ώστε
+       το κλικ να τις δείχνει χωρίς δεύτερο ερώτημα. Όλα κρέμονται από τον κανόνα της
+       μπάλας (cnp_scope_mine) — ίδιοι αριθμοί με τις λίστες. */
+    $kRows = function ($rows, $extra = null) {
+        $o = [];
+        foreach (array_slice($rows, 0, 40) as $r) {
+            $x = ['id' => (int) $r->id, 'title' => (string) $r->title];
+            if ($extra) { $x['sub'] = $extra($r); }
+            $o[] = $x;
+        }
+        return $o;
+    };
+    $kBallR = cnp_scope_mine(Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneIds), $adminId)
+        ->where('action_user', $adminId)->orderBy('due_date')->get(['id', 'title', 'due_date'])->all();
+    $kOverR = $myTasks()->where('estimate_minutes', '>', 0)
+        ->whereRaw('(SELECT COALESCE(SUM(l.minutes),0) FROM mod_cpm_timelogs l WHERE l.task_id = mod_cpm_tasks.id) > mod_cpm_tasks.estimate_minutes')
+        ->selectRaw('id, title, estimate_minutes, (SELECT COALESCE(SUM(l.minutes),0) FROM mod_cpm_timelogs l WHERE l.task_id = mod_cpm_tasks.id) AS spent')
+        ->get()->all();
+    $kTomorrow = date('Y-m-d', strtotime('+1 day'));
+    $kSoonR = $myTasks()->whereBetween('due_date', [$today, $kTomorrow])->orderBy('due_date')->get(['id', 'title', 'due_date'])->all();
+    $kWeek0 = date('Y-m-d', strtotime('monday this week')) . ' 00:00:00';
+    $kDoneWeek = (int) Capsule::table('mod_cpm_tasks')->where('completed_by', $adminId)->where('completed_at', '>=', $kWeek0)
+        ->whereNotIn('status_id', Db::statusIds(['cancel']))->count();
+    $kHm = function ($m) { $m = (int) $m; return $m < 60 ? $m . '΄' : intdiv($m, 60) . 'ω' . ($m % 60 ? ' ' . ($m % 60) . '΄' : ''); };
+    $kpi = [
+        'waitme'  => ['n' => count($kBallR), 'asks' => (int) ($pendNow['count'] ?? 0),
+            'list' => $kRows($kBallR, function ($r) { return $r->due_date ? 'λήξη ' . date('d/m', strtotime($r->due_date)) : ''; })],
+        'overdue' => ['n' => $overdue, 'list' => $kRows($overdueR, function ($r) use ($today) {
+            $dd = (int) floor((strtotime($today) - strtotime(substr((string) $r->due_date, 0, 10))) / 86400);
+            return 'πριν ' . $dd . ($dd === 1 ? ' ημέρα' : ' ημέρες'); })],
+        'overtime'=> ['n' => count($kOverR), 'list' => $kRows($kOverR, function ($r) use ($kHm) {
+            return $kHm($r->spent) . ' από ' . $kHm($r->estimate_minutes) . ' (+' . round(($r->spent - $r->estimate_minutes) * 100 / max(1, $r->estimate_minutes)) . '%)'; })],
+        'soon'    => ['n' => count($kSoonR), 'today' => $dueTod,
+            'list' => $kRows($kSoonR, function ($r) use ($today) { return substr((string) $r->due_date, 0, 10) === $today ? 'σήμερα' : 'αύριο'; })],
+        'time'    => ['mins' => $minsToday, 'target' => (int) round(((float) (Pool::card($adminId)['hours_day'] ?? 8)) * 60)],
+        'done'    => ['today' => $doneToday, 'week' => $kDoneWeek],
+        'open'    => ['n' => $myOpen],
+        'waiting' => ['n' => count($waiting)],
+    ];
+
+    out(['kpi' => $kpi, 'claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
         'queue' => $queue, 'deadlines' => $dl, 'waiting' => $waiting,
         'events' => $evToday, 'timer' => $timerNow, 'doneToday' => $doneToday, 'team' => $teamNow, 'teamScope' => $teamScope,
         'supervising' => $supervising, 'taskInfo' => (object) $taskInfo,

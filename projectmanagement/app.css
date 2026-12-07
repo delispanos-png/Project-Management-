@@ -5542,3 +5542,43 @@ a.sitem:focus-visible,a.tab:focus-visible{outline:2px solid var(--brand);outline
 .mdn-ic svg{width:13px;height:13px}
 .mdn-n{flex:none;font-size:11.5px;white-space:nowrap}
 .mdn-done{text-decoration:line-through;text-decoration-color:var(--mut);opacity:.75}
+
+/* ═══ Η μέρα μου — ζώνη δεικτών (07/12/2026) ═══ */
+.myd-acts{display:flex;gap:6px;align-items:flex-start;flex:none;margin-left:auto}
+.myd-acts .myd-next-b{margin-left:0}
+.mk-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 14px}
+.mk-tile{display:flex;flex-direction:column;gap:3px;text-align:left;background:var(--card);border:1px solid var(--line);
+  border-left:4px solid var(--mk-c,var(--line));border-radius:12px;padding:11px 13px;cursor:pointer;color:inherit;font:inherit;
+  transition:box-shadow .15s,transform .15s}
+.mk-tile:hover{box-shadow:0 6px 18px rgba(15,30,60,.10);transform:translateY(-1px)}
+.mk-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.mk-top{display:flex;align-items:center;gap:8px}
+.mk-ic{display:inline-flex;width:26px;height:26px;border-radius:8px;align-items:center;justify-content:center;
+  background:color-mix(in srgb,var(--mk-c,var(--mut)) 14%,transparent);color:var(--mk-c,var(--mut));flex:none}
+.mk-ic svg{width:15px;height:15px}
+.mk-n{font-size:24px;font-weight:800;line-height:1;color:var(--ink);font-variant-numeric:tabular-nums}
+.mk-l{font-size:12px;font-weight:700;color:var(--ink)}
+.mk-s{font-size:11px;color:var(--mut);line-height:1.3}
+.mk-bar{flex:1;height:6px;border-radius:4px;background:var(--line);overflow:hidden;min-width:30px}
+.mk-bar i{display:block;height:100%;background:var(--mk-c,var(--brand));border-radius:4px}
+.mk-bad{--mk-c:var(--bad,#e2515f)}
+.mk-bad .mk-n{color:var(--bad,#e2515f)}
+.mk-warn{--mk-c:var(--warn,#e0a020)}
+.mk-ok{--mk-c:var(--ok,#16a26a)}
+.mk-mut{--mk-c:var(--brand,#0090dd)}
+.mk-box{margin:10vh auto 0;max-width:560px;padding:16px 18px;max-height:78vh;display:flex;flex-direction:column}
+.mk-box-h{display:flex;align-items:center;gap:8px;font-size:15px;color:var(--ink)}
+.mk-x{margin-left:auto;background:0;border:0;font-size:18px;cursor:pointer;color:var(--mut)}
+.mk-box-hint{font-size:12px;margin:4px 0 10px}
+.mk-list{overflow:auto;display:flex;flex-direction:column;gap:2px}
+.mk-row{display:flex;gap:9px;align-items:center;text-align:left;border:0;background:none;color:inherit;font:inherit;
+  padding:8px 8px;border-radius:9px;cursor:pointer;font-size:13px;border-bottom:1px solid var(--line)}
+.mk-row:hover{background:var(--bg2)}
+.mk-rt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.mk-rs{flex:none;font-size:11.5px}
+.mk-foot{margin-top:10px;text-align:right}
+@media (max-width:640px){.mk-strip{grid-template-columns:1fr 1fr;gap:8px}.mk-tile{padding:9px 10px}.mk-n{font-size:20px}.mk-box{margin:0;max-width:none;max-height:100vh;height:100vh;border-radius:0}}
+
+.mk-cnt{font-size:11.5px;font-weight:700;color:var(--mut);background:var(--bg2);border-radius:999px;padding:1px 8px}
+/* «Θέλουν εσένα» πιο ήσυχο: λιγότερο ύψος γραμμής (07/12/2026) */
+.myd-row.att{padding-top:6px;padding-bottom:6px}
