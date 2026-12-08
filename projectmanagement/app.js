@@ -3187,7 +3187,7 @@ const cnpPrompt = (body, opts) => cnpDialog(Object.assign({title: '', body, inpu
 
 function crmTabs(act) {
   const tabs = [['crm', I.funnel, 'Funnel'], ['crmov', I.chart, 'Επισκόπηση'], ['contacts', I.users, 'Επαφές'], ['comms', I.phone, 'Επικοινωνίες'], ['campaigns', I.megaphone, 'Καμπάνιες']];
-  if (S.boot.me.full) { tabs.push(['targets', I.target, 'Στόχοι προϊόντων'], ['reports', I.chart, 'Reports'], ['crmdata', I.save, 'Import/Export']); }
+  if (S.boot.me.full) { tabs.push(['targets', I.target, 'Στόχοι πωλήσεων'], ['reports', I.chart, 'Reports'], ['crmdata', I.save, 'Import/Export']); }
   // κινητό: dropdown αντί για 3 σειρές pills (ίδιο μοτίβο με τις Ρυθμίσεις)
   return `<select class="inp set-subsel" id="crmSubSel" aria-label="Ενότητα CRM">
       ${tabs.map(([k, , l]) => `<option value="${k}" ${act === k ? 'selected' : ''}>${l}</option>`).join('')}</select>

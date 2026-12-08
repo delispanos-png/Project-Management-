@@ -870,6 +870,45 @@ class Db
             });
         }
 
+        /* ΣΤΟΧΟΙ ΑΝΑ ΕΙΔΟΣ (08/12/2026): ελεύθερα είδη (RxVision, PharmacyOne, …), ανεξάρτητα από το WHMCS.
+           Πωλήσεις: κερδισμένα leads (γραμμές deal που ταιριάζουν στις λέξεις), χειροκίνητες, προαιρετικά WHMCS. */
+        if (!$s->hasTable('mod_cpm_target_items')) {
+            $s->create('mod_cpm_target_items', function ($t) {
+                $t->increments('id');
+                $t->string('name', 120);
+                $t->string('color', 7)->default('#0097e4');
+                $t->string('keywords', 255)->nullable();      // λέξεις αναγνώρισης στις γραμμές leads (κόμμα)
+                $t->string('whmcs_pids', 255)->nullable();    // προαιρετικά: tblproducts.id με κόμμα
+                $t->tinyInteger('active')->default(1);
+                $t->integer('sort')->default(0);
+                $t->timestamp('created_at')->nullable();
+            });
+        }
+        if (!$s->hasTable('mod_cpm_item_targets')) {
+            $s->create('mod_cpm_item_targets', function ($t) {
+                $t->increments('id');
+                $t->integer('item_id')->unsigned();
+                $t->integer('admin_id')->unsigned()->default(0);   // 0 = εταιρικός στόχος
+                $t->decimal('target_units', 10, 2)->default(0);
+                $t->decimal('target_value', 12, 2)->default(0);
+                $t->timestamp('created_at')->nullable();
+                $t->unique(['item_id', 'admin_id']);
+            });
+        }
+        if (!$s->hasTable('mod_cpm_target_sales')) {
+            $s->create('mod_cpm_target_sales', function ($t) {
+                $t->increments('id');
+                $t->integer('item_id')->unsigned()->index();
+                $t->integer('admin_id')->unsigned()->nullable();   // πωλητής
+                $t->date('sold_on')->index();
+                $t->decimal('units', 10, 2)->default(1);
+                $t->decimal('value', 12, 2)->default(0);
+                $t->integer('client_id')->unsigned()->nullable();
+                $t->string('note', 200)->nullable();
+                $t->integer('created_by')->unsigned()->nullable();
+                $t->timestamp('created_at')->nullable();
+            });
+        }
         if (!$s->hasTable('mod_cpm_product_targets')) {
             $s->create('mod_cpm_product_targets', function ($t) {
                 $t->increments('id');
