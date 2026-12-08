@@ -634,7 +634,7 @@ async function callDrill(what, st) {
             : (x.adminName ? esc(x.adminName) : '<span class="mut">—</span>')}</span>
           <span class="cd-dbar" title="${callHm(x.talk)}"><i style="width:${x.answered && maxCall ? Math.max(2, Math.round(x.talk * 100 / maxCall)) : 0}%"></i></span>
           <span class="cl-dur">${callDur(x)}</span>
-          ${callCat(x.category) ? `<span class="cd-cat" style="--cc:${CALL_CAT_COL[callCat(x.category)]}">${esc(CALL_CAT[callCat(x.category)])}</span>` : ''}
+          <span>${callCat(x.category) ? `<span class="cd-cat" style="--cc:${CALL_CAT_COL[callCat(x.category)]}">${esc(CALL_CAT[callCat(x.category)])}</span>` : ''}</span>
           <span class="cl-sum">${x.summary ? esc(x.summary) : (d.canLog ? '<span class="cl-todo">κατέγραψε</span>' : '')}</span>
         </div>`).join('')}</div>
     </div>`;
