@@ -4002,9 +4002,26 @@ function cnp_lead_write_guard($adminId, $isFull, $leadId)
 {
     $l = Db::lead((int) $leadId);
     if (!$l) { fail('lead', 404); }
-    if (!$isFull && (int) $l->assignee !== (int) $adminId && (int) $l->created_by !== (int) $adminId) {
-        fail('Το lead ανήκει σε άλλον', 403);
+    if (!$isFull && !cnp_lead_mine($l, (int) $adminId)) {
+        fail('Το lead το χειρίζεται ' . cnp_lead_owner_name($l), 403);
     }
+}
+
+/** Ποιος κρατά ένα lead (08/12/2026, ίδια λογική με τη μπάλα): ο χειριστής· αν δεν έχει, ο δημιουργός. */
+function cnp_lead_owner($l): int
+{
+    return (int) $l->assignee ?: (int) $l->created_by;
+}
+
+function cnp_lead_mine($l, int $adminId): bool
+{
+    return cnp_lead_owner($l) === $adminId;
+}
+
+function cnp_lead_owner_name($l): string
+{
+    $o = cnp_lead_owner($l);
+    return $o ? (string) Db::adminName($o) : 'κανείς';
 }
 
 /** Ανάθεση προσφοράς (08/12/2026): πότε/από ποιον· ack_at = ο υπεύθυνος την κίνησε (φεύγει από «Θέλουν εσένα»). */
@@ -4901,7 +4918,7 @@ function cnp_action_cap($action)
         $add('support.complaints.edit', ['complaint_save', 'complaint_status', 'complaint_note', 'complaint_resolve']);
         $add('clients.crm', ['crm_overview', 'crm_reports', 'leads_dupes', 'lead_score', 'lead_timeline',
             'lead_tasks', 'lead_products', 'hot_leads', 'my_crm_tasks', 'comms', 'comm_get', 'campaigns',
-            'campaign_detail', 'targets']);
+            'campaign_detail', 'targets', 'lead_ping']);
         $add('clients.crm.edit', ['save_lead', 'lead_merge', 'lead_task_save', 'lead_task_toggle',
             'lead_task_del', 'lead_product_save', 'lead_product_del', 'lead_value_save', 'move_lead',
             'interaction', 'followup_done', 'comm_save', 'comm_note_add', 'comm_note_del', 'campaign_save', 'campaign_del', 'campaign_add_lead',
@@ -6584,11 +6601,23 @@ case 'crm':
     /* Όποιος έχει ανοιχτή εργασία CRM σε ένα lead το βλέπει, αλλιώς ο σύνδεσμος της ανάθεσης δεν άνοιγε τίποτα (08/12/2026). */
     $ltSee = $FULL ? [] : array_flip(Capsule::table('mod_cpm_lead_tasks')->where('assignee', $adminId)->where('done', 0)
         ->pluck('lead_id')->map(function ($v) { return (int) $v; })->all());
+    /* Όλοι βλέπουν ΟΛΑ τα leads (08/12/2026): σε κλήση πελάτη να ξέρεις ότι υπάρχει ανοιχτό θέμα
+       και ποιος συνάδελφος το κρατά. Διαχείριση μόνο ο κάτοχος (mine)· τα υπόλοιπα γκρι, μόνο ανάγνωση. */
     foreach (Db::leads() as $l) {
-        if (!$FULL && (int) $l->assignee !== $adminId && (int) $l->created_by !== $adminId && !isset($ltSee[(int) $l->id])) {
+        $mineL = cnp_lead_mine($l, $adminId) || isset($ltSee[(int) $l->id]);
+        $ownL = cnp_lead_owner($l);
+        if (!$mineL && !$FULL) {
+            $leads[] = ['id' => (int) $l->id, 'company' => $l->company, 'contact' => $l->contact,
+                'email' => $l->email, 'phone' => $l->phone, 'source' => $l->source, 'stage' => $l->stage,
+                'value' => null, 'lostReason' => null,
+                'assignee' => $l->assignee ? (int) $l->assignee : null, 'client' => $l->clientid ? (int) $l->clientid : null,
+                'next' => $l->next_action, 'nextNote' => null, 'descr' => null,
+                'created' => substr((string) $l->created_at, 0, 10),
+                'mine' => false, 'manage' => false, 'owner' => $ownL ?: null, 'ownerName' => cnp_lead_owner_name($l)];
             continue;
         }
-        $leads[] = ['id' => (int) $l->id, 'company' => $l->company, 'contact' => $l->contact,
+        $leads[] = ['mine' => $mineL, 'manage' => true, 'owner' => $ownL ?: null, 'ownerName' => cnp_lead_owner_name($l),
+            'id' => (int) $l->id, 'company' => $l->company, 'contact' => $l->contact,
             'email' => $l->email, 'phone' => $l->phone, 'source' => $l->source, 'stage' => $l->stage,
             'value' => $l->value !== null ? (float) $l->value : null, 'lostReason' => $l->lost_reason,
             'assignee' => $l->assignee ? (int) $l->assignee : null, 'client' => $l->clientid ? (int) $l->clientid : null,
@@ -10882,10 +10911,24 @@ case 'voice_call':                        // «έλα τώρα» — κάλεσ�
     out(['ok' => true, 'called' => $vn]);
 
 /* ---- CRM actions ---- */
+case 'lead_ping':
+    /* «Μιλάω με τον πελάτη σου» (08/12/2026): ειδοποίηση στον κάτοχο ενός lead που δεν είναι δικό μου. */
+    $l = Db::lead((int) ($in['lead'] ?? 0));
+    if (!$l) { fail('lead', 404); }
+    $own = cnp_lead_owner($l);
+    if (!$own) { fail('Το lead δεν έχει χειριστή'); }
+    if ($own === $adminId) { fail('Το lead είναι δικό σου'); }
+    $note = mb_substr(trim((string) ($in['note'] ?? '')), 0, 400);
+    $who = (string) Db::adminName($adminId);
+    $name = (string) ($l->company ?: $l->contact ?: ('#' . $l->id));
+    Db::pushNotification($own, 'followup', $who . ' μίλησε με «' . $name . '» — επικοινώνησε με τον πελάτη',
+        '/project/#/crm/' . (int) $l->id, $note !== '' ? $note : null, true);
+    out(['ok' => true, 'owner' => cnp_lead_owner_name($l)]);
+
 case 'move_lead':
     $l = Db::lead((int) ($in['lead'] ?? 0));
-    if (!$l || (!$FULL && (int) $l->assignee !== $adminId && (int) $l->created_by !== $adminId)) {
-        fail('lead', 403);
+    if (!$l || (!$FULL && !cnp_lead_mine($l, $adminId))) {
+        fail($l ? 'Το lead το χειρίζεται ' . cnp_lead_owner_name($l) : 'lead', 403);
     }
     $okMv = Db::moveLead($l->id, (string) ($in['stage'] ?? ''), $adminId);
     if ($okMv && ($in['stage'] ?? '') === 'lost' && trim($in['reason'] ?? '') !== '') {
@@ -10898,7 +10941,7 @@ case 'save_lead':
     $lid = (int) ($in['lead'] ?? 0);
     if ($lid) {
         $l = Db::lead($lid);
-        if (!$l || (!$FULL && (int) $l->assignee !== $adminId && (int) $l->created_by !== $adminId)) {
+        if (!$l || (!$FULL && !cnp_lead_mine($l, $adminId))) {
             fail('lead', 403);
         }
     } elseif (trim((string) ($in['company'] ?? '')) === '' && trim((string) ($in['contact'] ?? '')) === '') {
