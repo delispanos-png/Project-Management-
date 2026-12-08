@@ -4262,8 +4262,9 @@ html[data-theme="dark"] .card{border-color:#233043}
 .cd-row{display:flex;gap:10px;border-bottom:1px dashed var(--line);min-height:40px;padding:4px 14px}
 .cd-row:last-child{border-bottom:none}
 .cd-row.has{background:#0090dd08}
-.cd-h{flex:none;width:52px;font-size:11.5px;color:var(--mut);font-weight:700;padding-top:6px;font-variant-numeric:tabular-nums}
-.cd-b{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;padding:3px 0}
+/* (08/12/2026) Περιορισμένα σε .cd-row: τα ίδια ονόματα .cd-h/.cd-b έχει και το παράθυρο κλήσεων (views9) — χωρίς αυτό η επικεφαλίδα του στριμωχνόταν σε 52px και έσπαγε λέξη-λέξη. */
+.cd-row>.cd-h{flex:none;width:52px;font-size:11.5px;color:var(--mut);font-weight:700;padding-top:6px;font-variant-numeric:tabular-nums}
+.cd-row>.cd-b{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;padding:3px 0}
 @media(max-width:768px){
   .cal-nav{flex:1 1 100%;justify-content:space-between}
   .cal-lbl{font-size:15px;min-width:0;flex:1;text-align:center}
@@ -4273,7 +4274,7 @@ html[data-theme="dark"] .card{border-color:#233043}
   .cal-newev{flex:2 1 0;justify-content:center}
   #calDone{flex:1 1 0;justify-content:center;font-size:11.5px}
   .cd-grid{max-height:none}
-  .cd-h{width:44px}
+  .cd-row>.cd-h{width:44px}
 }
 
 /* ═══ 🗂 Κάρτες διαχείρισης ═══ */
