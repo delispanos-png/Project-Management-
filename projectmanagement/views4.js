@@ -1769,8 +1769,10 @@ async function lvScreen(E, arg) {
   const whoOk = t => {
     const w = cfg().who, h = cnpHolder(t);
     if (w === 'mine') { return cnpIsMine(t); }
-    if (w === 'team') { const ids = (st.views.team || []).concat([S.boot.me.id]); return ids.includes(h) || ids.includes(+t.assignee); }
-    if (w === 'users') { const ids = cfg().users || []; return !ids.length || ids.includes(h) || ids.includes(+t.assignee); }
+    /* ΚΑΝΟΝΑΣ ΤΗΣ ΜΠΑΛΑΣ (08/12/2026): μια εργασία ανήκει σε ΕΝΑΝ — σε όποιον κρατά τη μπάλα, αλλιώς στον ανάδοχο.
+       Πριν περνούσε και με «ή ανάδοχος» → στο φίλτρο «Marios Kontos» έβγαιναν εργασίες που κρατούσαν ο Νίκος/Βασίλης/Θύμιος. */
+    if (w === 'team') { const ids = (st.views.team || []).concat([S.boot.me.id]); return ids.includes(h); }
+    if (w === 'users') { const ids = cfg().users || []; return !ids.length || ids.includes(h); }
     return true;
   };
   /* Στο ΔΕΝΤΡΟ (16/10/2026): τα φίλτρα κρίνουν τις εργασίες· κάθε εργασία που περνά φέρνει ΜΑΖΙ της
