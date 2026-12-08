@@ -1399,6 +1399,18 @@ class Db
                 $t->timestamp('updated_at')->nullable();
             });
         }
+        /* Σκουντήματα προς τον πελάτη (Nudge.php) — μία φορά ανά είδος/αναφορά/παραλήπτη/ημέρα. */
+        if (!$s->hasTable('mod_cpm_nudge_log')) {
+            $s->create('mod_cpm_nudge_log', function ($t) {
+                $t->increments('id');
+                $t->string('kind', 16);
+                $t->integer('ref_id')->unsigned();
+                $t->integer('admin_id')->unsigned();
+                $t->date('day');
+                $t->timestamp('created_at')->nullable();
+                $t->unique(['kind', 'ref_id', 'admin_id', 'day'], 'nudge_once');
+            });
+        }
         /* Νήμα σημειώσεων ανά επικοινωνία CRM (08/12/2026). */
         if (!$s->hasTable('mod_cpm_interaction_notes')) {
             $s->create('mod_cpm_interaction_notes', function ($t) {

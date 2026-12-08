@@ -6997,6 +6997,12 @@ async function vMyDay() {
   });
   /* (08/12/2026) Lead που μου ανέθεσε άλλος και δεν έχει ακόμη επόμενη ενέργεια: μένει εδώ μέχρι
      να του βάλω follow-up (τότε περνά στο «Follow-ups πωλήσεων» του προγράμματος). */
+  (d.custFollow || []).forEach(x => att.push(x.k === 'comm'
+    ? {sev: x.days > 0 ? 2 : 3, lvl: x.days > 0 ? 'bad' : 'warn', ic: I.phone,
+      why: x.days > 0 ? 'follow-up πελάτη εκπρόθεσμο ' + x.days + ' ημ.' : 'follow-up πελάτη σήμερα',
+      title: x.who, sub: x.what, act: 'Άνοιξε', on: () => go('comms', x.id)}
+    : {sev: 4, lvl: 'warn', ic: I.doc, why: 'προσφορά χωρίς απάντηση', title: x.who,
+      sub: x.what + ' — ρώτα τον πελάτη ή όρισε follow-up', act: 'Άνοιξε', on: () => go('offers', x.id)}));
   (d.newOffers || []).forEach(x => att.push({sev: 3, lvl: 'warn', ic: I.doc, why: 'νέα προσφορά σε σένα', title: x.title,
     sub: [x.client, x.by ? 'από ' + x.by : '', x.at ? dShort(String(x.at).slice(0, 10)) : ''].filter(Boolean).join(' · '),
     act: 'Άνοιξε', on: () => go('offers', x.id)}));
