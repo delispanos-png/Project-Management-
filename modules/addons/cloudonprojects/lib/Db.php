@@ -1399,6 +1399,16 @@ class Db
                 $t->timestamp('updated_at')->nullable();
             });
         }
+        /* Νήμα σημειώσεων ανά επικοινωνία CRM (08/12/2026). */
+        if (!$s->hasTable('mod_cpm_interaction_notes')) {
+            $s->create('mod_cpm_interaction_notes', function ($t) {
+                $t->increments('id');
+                $t->integer('interaction_id')->unsigned()->index();
+                $t->integer('admin_id')->unsigned()->nullable();
+                $t->text('body');
+                $t->timestamp('created_at')->nullable();
+            });
+        }
         if (!$s->hasTable('mod_cpm_lead_tasks')) {
             $s->create('mod_cpm_lead_tasks', function ($t) {
                 $t->increments('id');

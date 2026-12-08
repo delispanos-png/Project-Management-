@@ -4900,11 +4900,11 @@ function cnp_action_cap($action)
         $add('support.complaints', ['complaints', 'complaint']);
         $add('support.complaints.edit', ['complaint_save', 'complaint_status', 'complaint_note', 'complaint_resolve']);
         $add('clients.crm', ['crm_overview', 'crm_reports', 'leads_dupes', 'lead_score', 'lead_timeline',
-            'lead_tasks', 'lead_products', 'hot_leads', 'my_crm_tasks', 'comms', 'campaigns',
+            'lead_tasks', 'lead_products', 'hot_leads', 'my_crm_tasks', 'comms', 'comm_get', 'campaigns',
             'campaign_detail', 'targets']);
         $add('clients.crm.edit', ['save_lead', 'lead_merge', 'lead_task_save', 'lead_task_toggle',
             'lead_task_del', 'lead_product_save', 'lead_product_del', 'lead_value_save', 'move_lead',
-            'interaction', 'followup_done', 'campaign_save', 'campaign_del', 'campaign_add_lead',
+            'interaction', 'followup_done', 'comm_save', 'comm_note_add', 'comm_note_del', 'campaign_save', 'campaign_del', 'campaign_add_lead',
             'campaign_remove_lead', 'save_ptarget', 'del_ptarget']);
         $add('clients.crm|admin.settings', ['lead_fields']);
         $add('clients.import', ['leads_export', 'leads_import_preview', 'leads_import_commit']);
@@ -10957,7 +10957,8 @@ case 'interaction':
     }
     Db::addInteraction(['lead_id' => $leadId, 'clientid' => $clientId, 'offer_id' => $offerId,
         'kind' => array_key_exists($in['kind'] ?? '', Db::interactionKinds()) ? $in['kind'] : 'note',
-        'summary' => $summary, 'detail' => null, 'admin_id' => $adminId,
+        'summary' => $summary, 'detail' => mb_substr(trim(preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', (string) ($in['detail'] ?? ''))), 0, 8000) ?: null,
+        'admin_id' => $adminId,
         'happened_at' => date('Y-m-d H:i:s'),
         'followup_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $in['followup'] ?? '') ? $in['followup'] : null,
         'followup_note' => mb_substr(trim($in['followupNote'] ?? ''), 0, 200) ?: null]);
@@ -12849,11 +12850,16 @@ case 'contacts':
 
 case 'comms':
     $recent = [];
-    foreach (Db::recentInteractions(60) as $i) {
+    $cmRows = Db::recentInteractions(60);
+    $cmIds = $cmRows->pluck('id')->all();
+    $cmNotes = $cmIds ? Capsule::table('mod_cpm_interaction_notes')->whereIn('interaction_id', $cmIds)
+        ->groupBy('interaction_id')->selectRaw('interaction_id, COUNT(*) n')->pluck('n', 'interaction_id')->all() : [];
+    foreach ($cmRows as $i) {
         if (!$FULL && (int) $i->admin_id !== $adminId) {
             continue;
         }
         $recent[] = ['id' => (int) $i->id, 'kind' => $i->kind, 'summary' => $i->summary,
+            'hasDetail' => trim((string) ($i->detail ?? '')) !== '', 'notes' => (int) ($cmNotes[$i->id] ?? 0),
             'by' => Db::adminName($i->admin_id), 'at' => $i->happened_at,
             'lead' => $i->lead_id ? (int) $i->lead_id : null,
             'who' => $i->lead_id ? ($i->lead_company ?: $i->lead_contact) : clientLabel($i->clientid),
@@ -12861,6 +12867,65 @@ case 'comms':
             'followupDone' => (bool) $i->followup_done];
     }
     out(['recent' => $recent]);
+
+/* ── Μία επικοινωνία: προβολή, διόρθωση, νήμα σημειώσεων (08/12/2026) ──
+   Ορατότητα ίδια με τη λίστα «comms»: ο περιορισμένος χειριστής βλέπει μόνο τις δικές του. */
+case 'comm_get':
+    $cm = Db::interaction((int) ($_GET['id'] ?? $in['id'] ?? 0));
+    if (!$cm || (!$FULL && (int) $cm->admin_id !== $adminId)) { fail('Η επικοινωνία δεν βρέθηκε ή δεν σου είναι ορατή', 404); }
+    $cmLead = $cm->lead_id ? Db::lead((int) $cm->lead_id) : null;
+    $cmN = [];
+    foreach (Capsule::table('mod_cpm_interaction_notes')->where('interaction_id', (int) $cm->id)->orderBy('id')->get() as $n) {
+        $cmN[] = ['id' => (int) $n->id, 'by' => Db::adminName((int) $n->admin_id), 'mine' => (int) $n->admin_id === $adminId,
+            'at' => (string) $n->created_at, 'body' => (string) $n->body];
+    }
+    out(['comm' => ['id' => (int) $cm->id, 'kind' => (string) $cm->kind, 'summary' => (string) $cm->summary,
+        'detail' => (string) ($cm->detail ?? ''), 'by' => Db::adminName((int) $cm->admin_id), 'at' => (string) $cm->happened_at,
+        'lead' => $cm->lead_id ? (int) $cm->lead_id : null, 'offer' => $cm->offer_id ? (int) $cm->offer_id : null,
+        'task' => $cm->task_id ? (int) $cm->task_id : null,
+        'who' => $cmLead ? ($cmLead->company ?: $cmLead->contact) : clientLabel($cm->clientid),
+        'phone' => (string) ($cm->phone ?? ''), 'minutes' => (int) ($cm->minutes ?? 0),
+        'followup' => $cm->followup_date, 'followupNote' => $cm->followup_note, 'followupDone' => (bool) $cm->followup_done,
+        'canEdit' => $FULL || (int) $cm->admin_id === $adminId], 'notes' => $cmN]);
+
+case 'comm_save':
+    $cm = Db::interaction((int) ($in['id'] ?? 0));
+    if (!$cm) { fail('Η επικοινωνία δεν βρέθηκε', 404); }
+    if (!$FULL && (int) $cm->admin_id !== $adminId) { fail('Η επικοινωνία είναι άλλου', 403); }
+    $cmUp = [];
+    if (isset($in['summary'])) {
+        $cmS = trim(preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', (string) $in['summary']));
+        if ($cmS === '') { fail('Η σύνοψη δεν μπορεί να μείνει κενή'); }
+        $cmUp['summary'] = mb_substr($cmS, 0, 255);
+    }
+    if (array_key_exists('detail', $in)) {
+        $cmUp['detail'] = mb_substr(trim(preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', (string) $in['detail'])), 0, 8000) ?: null;
+    }
+    if (array_key_exists('followup', $in)) {
+        $cmF = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $in['followup']) ? $in['followup'] : null;
+        if ($cmF !== $cm->followup_date) {
+            $cmUp['followup_date'] = $cmF; $cmUp['followup_done'] = 0;
+            if ($cmF && $cm->lead_id) { Db::saveLead((int) $cm->lead_id, ['next_action' => $cmF]); }   // ίδιο με τη νέα καταγραφή
+        }
+    }
+    if ($cmUp) { Capsule::table('mod_cpm_interactions')->where('id', (int) $cm->id)->update($cmUp); }
+    out(['ok' => true]);
+
+case 'comm_note_add':
+    $cm = Db::interaction((int) ($in['id'] ?? 0));
+    if (!$cm || (!$FULL && (int) $cm->admin_id !== $adminId)) { fail('Η επικοινωνία δεν βρέθηκε ή δεν σου είναι ορατή', 404); }
+    $cmB = mb_substr(trim(preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', (string) ($in['body'] ?? ''))), 0, 4000);
+    if ($cmB === '') { fail('Γράψε τη σημείωση'); }
+    Capsule::table('mod_cpm_interaction_notes')->insert(['interaction_id' => (int) $cm->id, 'admin_id' => $adminId,
+        'body' => $cmB, 'created_at' => date('Y-m-d H:i:s')]);
+    out(['ok' => true]);
+
+case 'comm_note_del':                    // μόνο ο συντάκτης της σημείωσης (ή Full)
+    $cmNt = Capsule::table('mod_cpm_interaction_notes')->where('id', (int) ($in['note'] ?? 0))->first();
+    if (!$cmNt) { fail('Η σημείωση δεν βρέθηκε', 404); }
+    if (!$FULL && (int) $cmNt->admin_id !== $adminId) { fail('Διαγράφεις μόνο δικές σου σημειώσεις', 403); }
+    Capsule::table('mod_cpm_interaction_notes')->where('id', (int) $cmNt->id)->delete();
+    out(['ok' => true]);
 
 case 'followup_done':
     $i = Db::interaction((int) ($in['id'] ?? 0));
