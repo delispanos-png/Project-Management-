@@ -5943,6 +5943,17 @@ case 'myday':
     $minsToday = (int) Capsule::table('mod_cpm_timelogs')->where('admin_id', $adminId)->where('running', 0)
         ->where('created_at', '>=', $today . ' 00:00:00')->sum('minutes');
     // follow-ups
+    /* ΝΕΑ LEADS ΣΕ ΜΕΝΑ (08/12/2026): μου ανατέθηκαν από άλλον τις τελευταίες 14 ημέρες και δεν
+       έχουν ακόμη follow-up — μένουν στο «Θέλουν εσένα» μέχρι να τους βάλω επόμενη ενέργεια. */
+    $newLeads = [];
+    foreach (Capsule::table('mod_cpm_leads')->where('assignee', $adminId)->whereNotIn('stage', ['won', 'lost'])
+        ->whereNotNull('assigned_at')->where('assigned_at', '>=', date('Y-m-d H:i:s', strtotime('-14 days')))
+        ->where(function ($q) use ($adminId) { $q->whereNull('assigned_by')->orWhere('assigned_by', '<>', $adminId); })
+        ->whereNull('next_action')->orderBy('assigned_at', 'desc')->limit(20)->get() as $ld) {
+        $newLeads[] = ['lead' => (int) $ld->id, 'who' => $ld->company ?: $ld->contact, 'phone' => $ld->phone,
+            'by' => $ld->assigned_by ? Db::adminName((int) $ld->assigned_by) : '', 'at' => (string) $ld->assigned_at,
+            'stage' => (string) $ld->stage];
+    }
     $follows = [];
     foreach (Capsule::table('mod_cpm_leads')->where('assignee', $adminId)->whereNotIn('stage', ['won', 'lost'])
         ->whereNotNull('next_action')->where('next_action', '<=', $today)->get() as $ld) {
@@ -6469,7 +6480,7 @@ case 'myday':
         'waiting' => ['n' => count($waiting)],
     ];
 
-    out(['kpi' => $kpi, 'claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
+    out(['newLeads' => $newLeads, 'kpi' => $kpi, 'claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
         'queue' => $queue, 'deadlines' => $dl, 'waiting' => $waiting,
         'events' => $evToday, 'timer' => $timerNow, 'doneToday' => $doneToday, 'team' => $teamNow, 'teamScope' => $teamScope,
         'supervising' => $supervising, 'taskInfo' => (object) $taskInfo,
@@ -10847,7 +10858,21 @@ case 'save_lead':
     if (empty($data['company']) && empty($data['contact'])) {
         $data['company'] = 'Χωρίς όνομα';
     }
-    out(['ok' => true, 'id' => Db::saveLead($lid, $data)]);
+    /* ΑΝΑΘΕΣΗ → ΕΙΔΟΠΟΙΗΣΗ (08/12/2026). Πριν το lead άλλαζε απλώς όνομα και ο συνεργάτης δεν
+       το μάθαινε ποτέ. Τώρα: χρονοσφραγίδα (για το «νέο lead σε σένα» της Μέρας μου) και
+       ειδοποίηση — όχι όταν το αναθέτεις στον εαυτό σου. */
+    $ldOld = $lid ? (int) ($l->assignee ?? 0) : 0;
+    $ldNew = (int) ($data['assignee'] ?? 0);
+    if ($ldNew && $ldNew !== $ldOld) {
+        $data['assigned_at'] = date('Y-m-d H:i:s');
+        $data['assigned_by'] = $adminId;
+    }
+    $ldId = Db::saveLead($lid, $data);
+    if ($ldNew && $ldNew !== $ldOld && $ldNew !== $adminId) {
+        Db::pushNotification($ldNew, 'assign', 'Σου ανατέθηκε lead: ' . mb_substr((string) ($data['company'] ?: $data['contact']), 0, 80)
+            . ' (από ' . Db::adminName($adminId) . ')', '/project/#/crm/' . $ldId);
+    }
+    out(['ok' => true, 'id' => $ldId]);
 
 case 'interaction':
     $leadId = (int) ($in['lead'] ?? 0) ?: null;

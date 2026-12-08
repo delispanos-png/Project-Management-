@@ -6995,6 +6995,11 @@ async function vMyDay() {
       att.push({sev: 4, lvl: 'warn', ic: I.checkSquare, why: 'προγραμματισμένη από ' + dShort(t.sched), title: t.title, sub: t.pname, act: 'Άνοιξε', on: () => openTask(t.id), task: t.id});
     }
   });
+  /* (08/12/2026) Lead που μου ανέθεσε άλλος και δεν έχει ακόμη επόμενη ενέργεια: μένει εδώ μέχρι
+     να του βάλω follow-up (τότε περνά στο «Follow-ups πωλήσεων» του προγράμματος). */
+  (d.newLeads || []).forEach(x => att.push({sev: 3, lvl: 'warn', ic: I.target || I.funnel, why: 'νέο lead σε σένα',
+    title: x.who || 'Lead #' + x.lead, sub: (x.by ? 'από ' + x.by : '') + (x.at ? ' · ' + dShort(String(x.at).slice(0, 10)) : '') + (x.phone ? ' · ' + x.phone : ''),
+    act: 'Άνοιξε', on: async () => { const dd = await api('crm').catch(() => null); if (dd) { openLead((dd.leads || []).find(l => l.id === x.lead) || null, dd); } }}));
   todos.filter(t => t.overdue).forEach(t => att.push({sev: 6, lvl: 'tip', ic: I.bell, why: 'υπενθύμιση', title: t.text, sub: t.pname, act: '✓', on: async () => { await api('todo_toggle', {id: t.id}); cnpReRender(); }}));
   att.sort((a, b) => a.sev - b.sev);
 
@@ -7352,7 +7357,7 @@ const CRM_F = {
           .concat((d.__sources || []).map(x => [x, x]))},
 };
 
-async function vCrm() {
+async function vCrm(arg) {
   setTop('CRM', 'Ποιες ευκαιρίες τρέχουν, σε ποιο στάδιο, ποιος τις κρατά');
   const c = $('#content');
   const f = vCrm._f = vCrm._f || {fa: '', src: '', q: '', stage: '', closed: cnpUiObj('grp:crm'), shown: []};
@@ -7451,6 +7456,8 @@ async function vCrm() {
     h.querySelector('.kb-gchev').classList.toggle('open', !f.closed[k]);
   });
   $$('.lrow[data-lead]').forEach(r => r.onclick = () => openLead(d.leads.find(x => x.id === +r.dataset.lead), d));
+  /* #/crm/<id> (π.χ. από την ειδοποίηση ανάθεσης): άνοιξε κατευθείαν το lead. */
+  if (arg && /^\d+$/.test(String(arg))) { const ll = d.leads.find(x => x.id === +arg); if (ll) { openLead(ll, d); } else { toast('Το lead δεν βρέθηκε ή δεν σου είναι ορατό', true); } }
   if (!MOB) { dndLead(d); }
 }
 let leadDndBound = false;
