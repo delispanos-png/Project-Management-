@@ -1850,7 +1850,7 @@ R.contacts = async function () {
 };
 
 /* ═════════ ΕΠΙΚΟΙΝΩΝΙΕΣ ═════════ */
-R.comms = async function () {
+R.comms = async function (arg) {
   setTop('CRM', 'Επικοινωνίες — ημερολόγιο επαφών & εκκρεμή follow-ups');
   const c = $('#content');
   cnpSkel(c, crmTabs('comms') + skel(1, 300));
@@ -1868,32 +1868,121 @@ R.comms = async function () {
         <option value="meeting">Συνάντηση</option><option value="note">Σημείωση</option></select></div>
       <div style="flex:2;min-width:200px"><label class="lbl">Τι ειπώθηκε</label><input class="inp" id="coSum" placeholder="σύνοψη…"></div>
       <div><label class="lbl">Follow-up</label><input type="date" class="inp" id="coFup" style="width:150px"></div>
+      <div style="flex-basis:100%"><label class="lbl">Λεπτομέρειες <span class="mut" style="font-weight:400">(προαιρετικά)</span></label>
+        <textarea class="inp" id="coDet" rows="3" placeholder="ό,τι χρειάζεται να θυμόμαστε — τι ζήτησε, τι συμφωνήθηκε, τιμές, επόμενα βήματα…"></textarea></div>
       <button class="btn btn-p" id="coSave">Καταγραφή</button>
     </div></div>
   ${pending.length ? `<div class="card"><div class="card-h">${I.bell} Εκκρεμή follow-ups (${pending.length})</div>
-    ${pending.map(r => `<div class="trow"><span>${kindIco[r.kind] || '📝'}</span>
+    ${pending.map(r => `<div class="trow" data-comm="${r.id}" style="cursor:pointer"><span>${kindIco[r.kind] || '📝'}</span>
       <div style="flex:1"><b>${esc(r.who || '—')}</b> — ${esc(r.followupNote || r.summary)}</div>
       <span class="pill pill-bad">${dShort(r.followup)}</span>
       <button class="btn btn-sm btn-ok" data-done="${r.id}">✓ Έγινε</button></div>`).join('')}</div>` : ''}
   <div class="card"><div class="card-h">Πρόσφατες επικοινωνίες</div>
-    ${d.recent.length ? d.recent.map(r => `<div class="trow" style="cursor:default">
+    ${d.recent.length ? d.recent.map(r => `<div class="trow" data-comm="${r.id}" style="cursor:pointer" title="Άνοιξε την επικοινωνία">
       <span>${kindIco[r.kind] || '📝'}</span>
       <div style="flex:1"><b>${esc(r.who || '—')}</b> — ${esc(r.summary)}
-        <div class="mut" style="font-size:11px">${esc(r.by)} · ${tShort(r.at)}</div></div>
+        <div class="mut" style="font-size:11px">${esc(r.by)} · ${tShort(r.at)}${r.hasDetail ? ' · 📄 λεπτομέρειες' : ''}</div></div>
+      ${r.notes ? `<span class="pill" title="σημειώσεις">💬 ${r.notes}</span>` : ''}
       ${r.followup && !r.followupDone ? `<span class="pill ${r.followup <= today() ? 'pill-bad' : 'pill-warn'}">${I.bell} ${dShort(r.followup)}</span>` : ''}
     </div>`).join('') : '<div class="empty">Καμία επικοινωνία ακόμη</div>'}</div>`;
-  $$('[data-done]').forEach(b => b.onclick = async () => {
+  $$('[data-done]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
     await api('followup_done', {id: +b.dataset.done}); toast('Ολοκληρώθηκε'); R.comms();
   });
+  $$('[data-comm]').forEach(r => r.onclick = () => openComm(+r.dataset.comm));
+  /* #/comms/<id> → ανοίγει την επικοινωνία (08/12/2026). */
+  if (arg && /^\d+$/.test(String(arg))) { openComm(+arg); }
   clientAuto('coCli', 'coCliL', 'coCliId');
   $('#coSave').onclick = async () => {
     const cid = +$('#coCliId').value || 0, sum = $('#coSum').value.trim();
     if (!cid) { toast('Διάλεξε πελάτη', true); return; }
     if (!sum) { toast('Γράψε τι ειπώθηκε', true); return; }
-    await api('interaction', {client: cid, kind: $('#coKind').value, summary: sum, followup: $('#coFup').value || null});
+    await api('interaction', {client: cid, kind: $('#coKind').value, summary: sum, followup: $('#coFup').value || null,
+      detail: $('#coDet').value.trim()});
     toast('Καταγράφηκε'); R.comms();
   };
 };
+
+/* ── Καρτέλα επικοινωνίας: όλα όσα γράφτηκαν + νήμα σημειώσεων (08/12/2026) ── */
+async function openComm(id) {
+  const r = await api('comm_get&id=' + id).catch(e => ({err: e.message}));
+  if (r.err) { toast(r.err, true); return; }
+  const m = r.comm;
+  const ico = {call: '📞', email: '✉️', meeting: '🤝', note: '📝'}[m.kind] || '📝';
+  const lbl = {call: 'Τηλεφώνημα', email: 'Email', meeting: 'Συνάντηση', note: 'Σημείωση'}[m.kind] || 'Επικοινωνία';
+  closeDrawer();
+  const ovl = document.createElement('div'); ovl.className = 'ovl';
+  const dr = document.createElement('div'); dr.className = 'drawer';
+  dr.innerHTML = `
+  <div class="drawer-h"><h2>${ico} ${esc(m.who || '—')}</h2><button class="drawer-x" id="dX">✕</button></div>
+  <div class="drawer-b">
+    <div class="card"><div class="card-b">
+      <div class="mut" style="font-size:12px">${lbl} · ${esc(m.by || '—')} · ${tShort(m.at)}${m.minutes ? ' · ' + m.minutes + '΄' : ''}${m.phone ? ' · ' + esc(m.phone) : ''}</div>
+      ${m.lead || m.offer || m.task ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+        ${m.lead ? `<button class="btn btn-sm btn-o" id="cmLead">${I.funnel || ''} Άνοιξε το lead</button>` : ''}
+        ${m.offer ? `<button class="btn btn-sm btn-o" id="cmOffer">${I.doc} Προσφορά</button>` : ''}
+        ${m.task ? `<button class="btn btn-sm btn-o" id="cmTask">${I.checkSquare || ''} Εργασία #${m.task}</button>` : ''}</div>` : ''}
+      <label class="lbl" style="margin-top:12px">Σύνοψη</label>
+      ${m.canEdit ? `<input class="inp" id="cmSum" value="${esc(m.summary)}">` : `<div style="font-weight:700;color:var(--ink)">${esc(m.summary)}</div>`}
+      <label class="lbl" style="margin-top:12px">Λεπτομέρειες</label>
+      ${m.canEdit ? `<textarea class="inp" id="cmDet" rows="7" placeholder="ό,τι ειπώθηκε / συμφωνήθηκε…">${esc(m.detail)}</textarea>`
+        : `<div style="white-space:pre-wrap">${m.detail ? esc(m.detail) : '<span class="mut">—</span>'}</div>`}
+      <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">
+        <div><label class="lbl">Follow-up</label><input type="date" class="inp" id="cmFup" value="${m.followup || ''}" style="width:160px" ${m.canEdit ? '' : 'disabled'}></div>
+        ${m.followup && m.followupDone ? '<span class="pill pill-ok">έγινε</span>' : ''}
+        ${m.canEdit ? '<button class="btn btn-p" id="cmSave" style="margin-left:auto">Αποθήκευση</button>' : ''}</div>
+    </div></div>
+    <div class="card"><div class="card-h">💬 Σημειώσεις <span class="kb-n" id="cmN">${r.notes.length}</span></div><div class="card-b">
+      <div id="cmNotes"></div>
+      <textarea class="inp" id="cmNote" rows="3" placeholder="Γράψε σημείωση — τι έγινε μετά, τι είπαμε, τι μένει…" style="margin-top:8px"></textarea>
+      <div style="margin-top:8px"><button class="btn btn-p btn-sm" id="cmAdd">${I.plus} Προσθήκη σημείωσης</button></div>
+    </div></div>
+  </div>`;
+  document.body.append(ovl, dr);
+  requestAnimationFrame(() => { ovl.classList.add('show'); dr.classList.add('show'); });
+  $('#dX', dr).onclick = () => closeDrawer();
+  const renderNotes = list => {
+    $('#cmN', dr).textContent = list.length;
+    $('#cmNotes', dr).innerHTML = list.length ? list.map(n => `
+      <div style="padding:8px 0;border-bottom:1px dashed var(--line)">
+        <div class="mut" style="font-size:11px;display:flex;gap:6px;align-items:center"><b style="color:var(--ink)">${esc(n.by || '—')}</b> · ${tShort(n.at)}
+          ${n.mine || S.boot.me.full ? `<button class="btn btn-sm btn-o" data-cmdel="${n.id}" style="margin-left:auto;color:var(--bad);padding:1px 7px">✕</button>` : ''}</div>
+        <div style="white-space:pre-wrap;margin-top:3px">${esc(n.body)}</div></div>`).join('')
+      : '<div class="mut" style="font-size:12px">Καμία σημείωση ακόμη.</div>';
+    $$('[data-cmdel]', dr).forEach(b => b.onclick = async () => {
+      if (!await cnpConfirm('Διαγραφή της σημείωσης;', {danger: true, ok: 'Διαγραφή', cancel: 'Άκυρο'})) { return; }
+      const x = await api('comm_note_del', {note: +b.dataset.cmdel}).catch(e => ({err: e.message}));
+      if (x.err) { toast(x.err, true); return; }
+      reloadNotes();
+    });
+  };
+  const reloadNotes = async () => {
+    const x = await api('comm_get&id=' + id).catch(() => null);
+    if (x) { renderNotes(x.notes); }
+    if (S.view === 'comms') { R.comms(); }
+  };
+  renderNotes(r.notes);
+  $('#cmAdd', dr).onclick = async () => {
+    const v = $('#cmNote', dr).value.trim();
+    if (!v) { toast('Γράψε τη σημείωση', true); $('#cmNote', dr).focus(); return; }
+    const x = await api('comm_note_add', {id, body: v}).catch(e => ({err: e.message}));
+    if (x.err) { toast(x.err, true); return; }
+    $('#cmNote', dr).value = ''; toast('Η σημείωση προστέθηκε'); reloadNotes();
+  };
+  const sv = $('#cmSave', dr);
+  if (sv) {
+    sv.onclick = async () => {
+      const sum = $('#cmSum', dr).value.trim();
+      if (!sum) { toast('Η σύνοψη δεν μπορεί να μείνει κενή', true); return; }
+      const x = await api('comm_save', {id, summary: sum, detail: $('#cmDet', dr).value, followup: $('#cmFup', dr).value || null}).catch(e => ({err: e.message}));
+      if (x.err) { toast(x.err, true); return; }
+      toast('Αποθηκεύτηκε'); if (S.view === 'comms') { R.comms(); }
+    };
+  }
+  const bl = $('#cmLead', dr); if (bl) { bl.onclick = () => { closeDrawer(); go('crm', m.lead); }; }
+  const bo = $('#cmOffer', dr); if (bo) { bo.onclick = () => { closeDrawer(); go('offers', m.offer); }; }
+  const bt = $('#cmTask', dr); if (bt) { bt.onclick = () => { closeDrawer(); openTask(m.task); }; }
+}
 
 /* ═════════ ΣΤΟΧΟΙ ΠΡΟΪΟΝΤΩΝ ═════════ */
 R.targets = async function (ym) {
