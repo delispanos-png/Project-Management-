@@ -5600,6 +5600,17 @@ a.sitem:focus-visible,a.tab:focus-visible{outline:2px solid var(--brand);outline
 .cd-dbar i{display:block;height:100%;background:#7b5cd6;border-radius:4px}
 .cd-cat{flex:none;font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px;color:var(--cc);background:color-mix(in srgb,var(--cc) 14%,transparent)}
 @media (max-width:640px){.cd-dbar{flex-basis:40px}.cd-subrow{flex-wrap:wrap}}
-/* μπάρες διάρκειας ευθυγραμμισμένες: το όνομα παίρνει τον χώρο που μένει */
-.cd-box .cl-row .cl-who{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cd-box .cl-row .cl-sum{flex:0 1 auto}
+/* Λίστα κλήσεων του παραθύρου: δικές της στήλες (το .cl-row είναι grid) — κατεύθυνση, ώρα,
+   ποιος, μπάρα διάρκειας, διάρκεια, κατηγορία (πάντα στη θέση της), περίληψη. */
+.cd-box .cl-row{display:grid;align-items:center;column-gap:10px;grid-template-columns:22px 84px minmax(0,1.3fr) 76px 66px minmax(0,auto) minmax(0,1fr)}
+.cd-box .cd-dbar{align-self:center}
+/* Κινητό: 1η γραμμή κατεύθυνση · ώρα · ΠΟΙΟΣ · διάρκεια — 2η η μπάρα (και κατηγορία/περίληψη).
+   Το γενικό κανόνα που κρύβει το .cl-who στα στενά τον αναιρούμε εδώ: στο παράθυρο ο «ποιος» είναι το ζητούμενο. */
+@media (max-width:760px){
+  .cd-box .cl-row{grid-template-columns:18px 64px minmax(0,1fr) 72px;row-gap:4px}
+  .cd-box .cl-row>.cl-who{display:flex;grid-column:3;grid-row:1}
+  .cd-box .cl-row>.cl-dur{grid-column:4;grid-row:1;white-space:nowrap;text-align:right}
+  .cd-box .cl-row>.cd-dbar{grid-column:2/-1;grid-row:2}
+  .cd-box .cl-row>span:nth-child(6),.cd-box .cl-row>.cl-sum{grid-column:2/-1}
+  .cd-box .cl-row>span:nth-child(6):empty{display:none}
+}
