@@ -7397,6 +7397,7 @@ async function vCrm(arg) {
     ${l.next && !sg.closed ? `<span class="${l.next <= today() ? 'pill pill-bad' : ''}">${I.bell} ${dShort(l.next)}</span>` : ''}
     ${!l.next && !sg.closed ? `<span class="pill pill-warn" title="Χωρίς επόμενη ενέργεια">${I.snow} </span>` : ''}
     ${l.client ? '<span class="pill pill-ok">✓ πελάτης</span>' : ''}
+    ${l.mine === false && l.ownerName ? `<span class="lead-own" title="Το χειρίζεται άλλος συνάδελφος">${I.user} ${esc(l.ownerName)}</span>` : ''}
     ${sg.key === 'lost' && l.lostReason ? `<span class="pill pill-bad" title="${esc(l.lostReason)}">${I.chat} </span>` : ''}`;
 
   /* Κινητό: λίστα ανά στάδιο (το kanban ήθελε ατέλειωτο swipe σε 6 στήλες των 84vw).
@@ -7420,7 +7421,7 @@ async function vCrm(arg) {
         <span style="flex:1"></span>
         <span class="kb-gchev ${f.closed[sg.key] ? '' : 'open'}">${I.chev}</span></div>
       <div class="card-b kb-gbody" ${f.closed[sg.key] ? 'style="display:none"' : ''}>
-        ${sl.length ? sl.map(l => `<div class="kb-trow lrow ${l.next && l.next <= today() && !sg.closed ? 'overdue' : ''}" data-lead="${l.id}">
+        ${sl.length ? sl.map(l => `<div class="kb-trow lrow ${l.mine === false ? 'lead-ro' : ''} ${l.next && l.next <= today() && !sg.closed && l.mine !== false ? 'overdue' : ''}" data-lead="${l.id}">
             <span class="kb-dot" style="background:${sg.color}"></span>
             <b>${esc(l.company || l.contact || '—')}</b>
             <span class="kb-sum-meta">${leadChips(l, sg)}</span></div>`).join('')
@@ -7436,7 +7437,7 @@ async function vCrm(arg) {
         <div class="kb-h" style="border-color:${sg.color}">${esc(sg.title)}<span class="kb-n">${sl.length}</span>
           ${val ? `<span class="mut" style="margin-left:auto;font-size:10.5px">${fmtEur(val)}</span>` : ''}</div>
         <div class="kb-cards">${sl.map(l => `
-          <div class="tcard lcard ${l.next && l.next <= today() && !sg.closed ? 'overdue' : ''}" data-lead="${l.id}">
+          <div class="tcard ${l.mine === false ? 'lcard-ro lead-ro' : 'lcard'} ${l.next && l.next <= today() && !sg.closed && l.mine !== false ? 'overdue' : ''}" data-lead="${l.id}">
             <div class="tcard-t">${esc(l.company || l.contact || '—')}</div>
             <div class="tcard-m">${leadChips(l, sg)}</div></div>`).join('')}</div>
       </div>`;
@@ -7471,7 +7472,7 @@ async function vCrm(arg) {
     h.nextElementSibling.style.display = f.closed[k] ? 'none' : '';
     h.querySelector('.kb-gchev').classList.toggle('open', !f.closed[k]);
   });
-  $$('.lrow[data-lead]').forEach(r => r.onclick = () => openLead(d.leads.find(x => x.id === +r.dataset.lead), d));
+  $$('.lrow[data-lead], .lcard-ro[data-lead]').forEach(r => r.onclick = () => openLead(d.leads.find(x => x.id === +r.dataset.lead), d));
   /* #/crm/<id> (π.χ. από την ειδοποίηση ανάθεσης): άνοιξε κατευθείαν το lead. */
   if (arg && /^\d+$/.test(String(arg))) { const ll = d.leads.find(x => x.id === +arg); if (ll) { openLead(ll, d); } else { toast('Το lead δεν βρέθηκε ή δεν σου είναι ορατό', true); } }
   if (!MOB) { dndLead(d); }
@@ -7492,7 +7493,53 @@ function dndLead(data) {
     }, async el => { const d = await api('crm'); openLead(d.leads.find(l => l.id === +el.dataset.lead), d); });
   }
 }
+/* Lead άλλου συναδέλφου (08/12/2026): μόνο ανάγνωση + «Ειδοποίησε τον/την Χ».
+   Ο διευθυντής (manage) μπορεί να το ανοίξει για διαχείριση. */
+function openLeadRO(l, d) {
+  closeDrawer();
+  const sg = (d.stages || []).find(s => s.key === l.stage) || {title: l.stage, color: 'var(--mut)'};
+  const ovl = document.createElement('div'); ovl.className = 'ovl';
+  const dr = document.createElement('div'); dr.className = 'drawer';
+  const row = (k, v) => v ? `<div class="lro-r"><span class="mut">${k}</span><b>${v}</b></div>` : '';
+  dr.innerHTML = `
+  <div class="drawer-h"><h2>${esc(l.company || l.contact || '—')}</h2>
+    <button class="drawer-x" id="dX">✕</button></div>
+  <div class="drawer-b">
+    <div class="lro-own">${I.user}<div><b>Το χειρίζεται: ${esc(l.ownerName || '—')}</b>
+      <div class="mut" style="font-size:12.5px;margin-top:2px">Δεν είναι δικό σου. Αν μιλάς τώρα με τον πελάτη, πες του ότι το θέμα
+      είναι ανοιχτό και ότι θα επικοινωνήσει μαζί του ο/η ${esc(l.ownerName || 'συνάδελφος')} — και ειδοποίησέ τον/την από εδώ.</div></div></div>
+    <div class="card"><div class="card-b">
+      ${row('Στάδιο', `<span class="kb-dot" style="background:${sg.color}"></span> ${esc(sg.title)}`)}
+      ${row('Πρόσωπο', esc(l.contact && l.company ? l.contact : ''))}
+      ${row('Τηλέφωνο', esc(l.phone || ''))}
+      ${row('Email', esc(l.email || ''))}
+      ${row('Πηγή', esc(l.source || ''))}
+      ${row('Επόμενη ενέργεια', l.next ? dShort(l.next) : '')}
+      ${row('Καταχωρήθηκε', l.created ? dShort(l.created) : '')}
+    </div></div>
+    <div class="card"><div class="card-b">
+      <label class="lbl">${I.chat} Τι ζήτησε ο πελάτης (προαιρετικό)</label>
+      <textarea class="inp" id="lroNote" rows="3" placeholder="π.χ. ζητά προσφορά για 5 θέσεις, να τον πάρετε μετά τις 3"></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        ${l.owner ? `<button class="btn btn-p" id="lroPing">${I.bell} Ειδοποίησε ${esc(l.ownerName || '')}</button>` : ''}
+        ${l.manage ? `<button class="btn" id="lroManage">Άνοιγμα για διαχείριση</button>` : ''}
+      </div></div></div>
+  </div>`;
+  document.body.append(ovl, dr);
+  requestAnimationFrame(() => { ovl.classList.add('show'); dr.classList.add('show'); });
+  $('#dX').onclick = () => closeDrawer();
+  const pb = $('#lroPing');
+  if (pb) { pb.onclick = async () => {
+    pb.disabled = true;
+    const r = await api('lead_ping', {lead: l.id, note: $('#lroNote').value}).catch(e => ({ok: false, error: e && e.message}));
+    if (r && r.ok) { toast('Ειδοποιήθηκε ' + (r.owner || l.ownerName || '')); closeDrawer(); }
+    else { pb.disabled = false; toast((r && r.error) || 'Δεν στάλθηκε', true); }
+  }; }
+  const mb = $('#lroManage');
+  if (mb) { mb.onclick = () => openLead(Object.assign({}, l, {mine: true}), d); }
+}
 function openLead(l, d) {
+  if (l && l.mine === false) { return openLeadRO(l, d); }
   closeDrawer();
   const isNew = !l; l = l || {stage: 'target'};
   const ovl = document.createElement('div'); ovl.className = 'ovl';   // κλικ έξω ΔΕΝ κλείνει

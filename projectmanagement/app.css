@@ -5617,3 +5617,14 @@ a.sitem:focus-visible,a.tab:focus-visible{outline:2px solid var(--brand);outline
 
 /* Επικοινωνίες CRM — γραμμή ενέργειας (08/12/2026): στο κινητό το follow-up/«Έγινε» πάει κάτω, όχι στήλη δεξιά. */
 @media (max-width:768px){.co-row{flex-wrap:wrap}.co-row>div:last-child{flex-direction:row!important;align-items:center!important;width:100%;padding-left:30px;flex-wrap:wrap}}
+
+/* CRM Funnel: leads άλλων συναδέλφων — γκρι, μόνο ανάγνωση (08/12/2026) */
+.tcard.lead-ro,.kb-trow.lead-ro{opacity:.55;filter:grayscale(1);cursor:pointer}
+.tcard.lead-ro:hover,.kb-trow.lead-ro:hover{opacity:.85}
+.lead-own{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--mut);font-weight:600}
+.lead-own svg{width:12px;height:12px}
+.lro-own{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;margin-bottom:12px;border-radius:10px;background:var(--soft,#f3f5f9);border:1px solid var(--line,#e3e7ee)}
+.lro-own>svg{width:20px;height:20px;flex:none;margin-top:2px;color:var(--brand)}
+.lro-r{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line,#eef1f5);font-size:13px}
+.lro-r:last-child{border-bottom:0}
+.lro-r b{text-align:right;font-weight:600;display:inline-flex;align-items:center;gap:6px}
