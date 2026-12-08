@@ -826,6 +826,14 @@ class Db
                 $t->timestamp('closed_at')->nullable();
             });
         }
+        /* (08/12/2026) Πότε και από ποιον ανατέθηκε — για την ειδοποίηση και για το «νέο lead σε
+           σένα» στη Μέρα μου (μέχρι να του βάλει follow-up). */
+        if ($s->hasTable('mod_cpm_leads') && !$s->hasColumn('mod_cpm_leads', 'assigned_at')) {
+            $s->table('mod_cpm_leads', function ($t) {
+                $t->dateTime('assigned_at')->nullable();
+                $t->integer('assigned_by')->unsigned()->nullable();
+            });
+        }
         if (!$s->hasTable('mod_cpm_teams')) {
             $s->create('mod_cpm_teams', function ($t) {
                 $t->increments('id');
