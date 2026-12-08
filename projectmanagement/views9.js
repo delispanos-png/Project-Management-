@@ -321,9 +321,15 @@ R.pbx = async function () {
    Η ερώτηση που απαντά: ποιος μίλησε με ποιον, πόση ώρα, ποιος πελάτης μας
    απασχολεί — και τι έγινε σε κάθε κλήση. Χωρίς αυτό, ο χρόνος στο τηλέφωνο
    είναι αόρατος στη μέρα της ομάδας. */
-const CALL_CAT = {support: 'Υποστήριξη', technical: 'Τεχνικό', training: 'Εκπαίδευση',
-  consulting: 'Συμβουλευτική', sales: 'Πωλήσεις', billing: 'Χρεώσεις',
-  complaint: 'Παράπονο', other: 'Άλλο'};
+/* (08/12/2026) ΙΔΙΑ λίστα με τον μαζικό χαρακτηρισμό και τον server (cnp_call_kinds) — πριν
+   υπήρχαν δύο λεξιλόγια και η ίδια δουλειά μετριόταν σε δύο κουβάδες. */
+const CALL_CAT = {support: 'Τεχνικό πρόβλημα', spec: 'Προδιαγραφές έργου', howto: 'Καθοδήγηση χρήσης',
+  sales: 'Πώληση / προσφορά', internal: 'Εσωτερική συνεννόηση', admin: 'Λογιστικά / διαδικαστικά', other: 'Άλλο'};
+const CALL_CAT_COL = {support: '#e2515f', spec: '#7b5cd6', howto: '#0090dd', sales: '#16a26a',
+  internal: '#8595ac', admin: '#e2a33c', other: '#6b7a90'};
+/* Παλιά κλειδιά της καρτέλας κλήσης → η αντίστοιχη ενιαία κατηγορία (μόνο για εμφάνιση). */
+const CALL_CAT_OLD = {technical: 'support', training: 'howto', consulting: 'spec', billing: 'admin', complaint: 'other'};
+const callCat = k => (k && (CALL_CAT[k] ? k : CALL_CAT_OLD[k])) || '';
 const CALL_BILL = {billable: ['Χρεώσιμο', '#16a26a'], free: ['Χωρίς χρέωση', '#8595ac'],
   contract: ['Στο συμβόλαιο', '#0090dd'], internal: ['Εσωτερικό', '#7b5cd6'],
   warranty: ['Εγγύηση', '#e0a020']};
@@ -585,6 +591,7 @@ async function callDrill(what, st) {
   }
   const t = d.totals;
   const maxT = Math.max(1, ...d.rows.map(r => r.talk));
+  const maxCall = Math.max(0, ...d.items.filter(x => x.answered).map(x => x.talk));
   const period = st.days === 1 ? 'εκείνη την ημέρα' : `σε ${st.days} ημέρες`;
 
   ovl.querySelector('.cd-box').innerHTML = `
@@ -602,6 +609,7 @@ async function callDrill(what, st) {
       <button class="cd-x" title="Κλείσιμο">✕</button>
     </div>
     <div class="cd-b">
+      ${cdWhere(d)}
       <div class="cd-sub">${d.mode === 'admin' ? 'Με ποιους μίλησε' : 'Ποιος τον εξυπηρέτησε'}</div>
       ${d.rows.length ? d.rows.map(r => `
         <div class="cl-agg${d.mode === 'admin' && r.id ? ' pick' : ''}" ${d.mode === 'admin' && r.id ? `data-go="${r.id}"` : ''}>
@@ -611,10 +619,11 @@ async function callDrill(what, st) {
             r.missed ? ` · <span style="color:var(--bad)">${r.missed} χαμ.</span>` : ''}</span>
         </div>`).join('') : '<div class="mut" style="font-size:12.5px">—</div>'}
 
-      <div class="cd-sub" style="margin-top:14px">Οι κλήσεις${
-        d.shown < t.calls ? ` <span class="mut" style="font-weight:400">— οι ${d.shown} πιο πρόσφατες από ${t.calls}</span>` : ''}</div>
-      <div class="cl-list">${d.items.map(x => `
-        <div class="cl-row${x.logged ? ' done' : ''}" data-dcall="${x.id}">
+      <div class="cd-sub cd-subrow" style="margin-top:14px"><span>Οι κλήσεις${
+        d.shown < t.calls ? ` <span class="mut" style="font-weight:400">— οι ${d.shown} πιο πρόσφατες από ${t.calls}</span>` : ''}</span>
+        <span class="cd-sort"><button type="button" class="on" data-cdsort="time">Χρονολογικά</button><button type="button" data-cdsort="long">Μεγαλύτερες πρώτα</button></span></div>
+      <div class="cl-list" id="cdCalls">${d.items.map(x => `
+        <div class="cl-row${x.logged ? ' done' : ''}" data-dcall="${x.id}" data-talk="${x.answered ? x.talk : 0}">
           <span class="cl-d ${x.dir}">${x.dir === 'out' ? '↗' : '↙'}</span>
           <span class="cl-t">${esc((x.at || '').slice(5, 16).replace('-', '/'))}</span>
           <span class="cl-who">${d.mode === 'admin'
@@ -623,10 +632,22 @@ async function callDrill(what, st) {
                : x.book ? `${esc(x.book)} <span class="cl-3cx" title="Από τον τηλεφωνικό κατάλογο">κατάλογος</span>`
                : esc(x.other || '—'))
             : (x.adminName ? esc(x.adminName) : '<span class="mut">—</span>')}</span>
+          <span class="cd-dbar" title="${callHm(x.talk)}"><i style="width:${x.answered && maxCall ? Math.max(2, Math.round(x.talk * 100 / maxCall)) : 0}%"></i></span>
           <span class="cl-dur">${callDur(x)}</span>
+          ${callCat(x.category) ? `<span class="cd-cat" style="--cc:${CALL_CAT_COL[callCat(x.category)]}">${esc(CALL_CAT[callCat(x.category)])}</span>` : ''}
           <span class="cl-sum">${x.summary ? esc(x.summary) : (d.canLog ? '<span class="cl-todo">κατέγραψε</span>' : '')}</span>
         </div>`).join('')}</div>
     </div>`;
+  /* Ταξινόμηση της λίστας χωρίς νέο ερώτημα: «Μεγαλύτερες πρώτα» δείχνει πού πήγε ο χρόνος. */
+  $$('[data-cdsort]', ovl).forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    $$('[data-cdsort]', ovl).forEach(x => x.classList.toggle('on', x === b));
+    const box = $('#cdCalls', ovl);
+    const rows = [...box.children];
+    rows.sort((a, z) => b.dataset.cdsort === 'long' ? (+z.dataset.talk - +a.dataset.talk)
+      : (d.items.findIndex(i => i.id === +a.dataset.dcall) - d.items.findIndex(i => i.id === +z.dataset.dcall)));
+    rows.forEach(r => box.appendChild(r));
+  });
   $('.cd-x', ovl).onclick = kill;
   const full = $('#cdFull', ovl);
   if (full) { full.onclick = () => kill(); }   /* ο σύνδεσμος αλλάζει οθόνη — κλείσε το παράθυρο */
@@ -635,6 +656,33 @@ async function callDrill(what, st) {
   /* Από «με ποιους μίλησε» → μπαίνεις στον πελάτη και βλέπεις ποιοι άλλοι
      τον σηκώνουν. Η ίδια ερώτηση, από την άλλη μεριά. */
   $$('[data-go]', ovl).forEach(r => r.onclick = () => { kill(); callDrill({client: +r.dataset.go}, st); });
+}
+
+/**
+ * «Πού πήγε ο χρόνος» (08/12/2026): μία μπάρα ανά διάσταση, με λεζάντα.
+ *  - με ποιον (χειριστής) / από ποιον (πελάτης): οι 5 μεγαλύτεροι + «άλλοι»,
+ *  - τι ήταν: κατηγορίες + «χωρίς χαρακτηρισμό» (από τις κλήσεις της λίστας).
+ */
+function cdWhere(d) {
+  const tot = Math.max(1, d.totals.talk || 0);
+  if (!d.totals.talk) { return ''; }
+  const PAL = ['#0090dd', '#7b5cd6', '#16a26a', '#e2a33c', '#e2515f'];
+  const pct = v => Math.round(v * 100 / tot);
+  const bar = segs => `<div class="cd-stack">${segs.filter(s => s.v > 0).map(s =>
+      `<i style="width:${Math.max(0.6, s.v * 100 / tot)}%;background:${s.c}" title="${esc(s.l)} — ${callHm(s.v)} (${pct(s.v)}%)"></i>`).join('')}</div>
+    <div class="cd-legend">${segs.filter(s => s.v > 0).map(s => `<span><i style="background:${s.c}"></i>${esc(s.l)} <b>${callHm(s.v)}</b> <span class="mut">${pct(s.v)}%</span></span>`).join('')}</div>`;
+  const top = d.rows.filter(r => r.talk > 0).slice(0, 5);
+  const rest = d.rows.slice(5).reduce((a, r) => a + r.talk, 0);
+  const who = top.map((r, i) => ({l: r.name, v: r.talk, c: PAL[i]})).concat(rest ? [{l: 'άλλοι', v: rest, c: '#b6c0cf'}] : []);
+  const byCat = {};
+  let none = 0;
+  d.items.forEach(x => { if (!x.answered) { return; } const k = callCat(x.category); if (k) { byCat[k] = (byCat[k] || 0) + x.talk; } else { none += x.talk; } });
+  const cats = Object.keys(byCat).sort((a, z) => byCat[z] - byCat[a]).map(k => ({l: CALL_CAT[k], v: byCat[k], c: CALL_CAT_COL[k]}))
+    .concat(none ? [{l: 'χωρίς χαρακτηρισμό', v: none, c: '#d5dbe4'}] : []);
+  return `<div class="cd-where">
+    <div class="cd-sub">Πού πήγε ο χρόνος — ${d.mode === 'admin' ? 'με ποιους' : 'ποιος'}</div>${bar(who)}
+    <div class="cd-sub" style="margin-top:10px">Τι ήταν${none && none === d.totals.talk ? ' <span class="mut" style="font-weight:400;text-transform:none">— καμία κλήση δεν έχει χαρακτηρισμό· πάτα σε μία για να τον βάλεις</span>' : ''}</div>${bar(cats)}
+  </div>`;
 }
 
 function callNote(x, d0) {
@@ -750,7 +798,7 @@ function callNote(x, d0) {
     };
   }
 
-  let cat = x.category || '', bill = x.bill || '';
+  let cat = callCat(x.category), bill = x.bill || '';
   const paint = () => {
     $('#cnCat', ovl).innerHTML = Object.entries(CALL_CAT).map(([k, l]) =>
       `<button type="button" class="btn btn-sm ${cat === k ? 'btn-p' : 'btn-o'}" data-cat="${k}">${l}</button>`).join('');

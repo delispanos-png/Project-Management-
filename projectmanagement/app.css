@@ -5583,3 +5583,23 @@ a.sitem:focus-visible,a.tab:focus-visible{outline:2px solid var(--brand);outline
 .mk-cnt{font-size:11.5px;font-weight:700;color:var(--mut);background:var(--bg2);border-radius:999px;padding:1px 8px}
 /* «Θέλουν εσένα» πιο ήσυχο: λιγότερο ύψος γραμμής (07/12/2026) */
 .myd-row.att{padding-top:6px;padding-bottom:6px}
+
+/* Τηλεφωνικό κέντρο — «Πού πήγε ο χρόνος» στο παράθυρο κλήσεων (08/12/2026) */
+.cd-where{margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.cd-stack{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--line);margin-top:6px}
+.cd-stack i{display:block;height:100%}
+.cd-stack i+i{border-left:2px solid var(--card)}
+.cd-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:7px;font-size:12px;color:var(--txt)}
+.cd-legend span{display:inline-flex;align-items:center;gap:5px}
+.cd-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;flex:none}
+.cd-subrow{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.cd-sort{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;text-transform:none;letter-spacing:0}
+.cd-sort button{border:0;background:var(--card);color:var(--mut);font-size:11.5px;font-weight:600;padding:3px 10px;cursor:pointer}
+.cd-sort button.on{background:var(--brand);color:#fff}
+.cd-dbar{flex:0 0 70px;height:6px;border-radius:4px;background:var(--line);overflow:hidden}
+.cd-dbar i{display:block;height:100%;background:#7b5cd6;border-radius:4px}
+.cd-cat{flex:none;font-size:11px;font-weight:700;padding:1px 8px;border-radius:999px;color:var(--cc);background:color-mix(in srgb,var(--cc) 14%,transparent)}
+@media (max-width:640px){.cd-dbar{flex-basis:40px}.cd-subrow{flex-wrap:wrap}}
+/* μπάρες διάρκειας ευθυγραμμισμένες: το όνομα παίρνει τον χώρο που μένει */
+.cd-box .cl-row .cl-who{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cd-box .cl-row .cl-sum{flex:0 1 auto}
