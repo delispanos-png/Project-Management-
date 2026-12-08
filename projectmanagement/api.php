@@ -8456,7 +8456,7 @@ case 'call_drill':                       // «με ποιον μίλησε» / �
             'logged' => (bool) $r->logged_at, 'followup' => (bool) $r->followup];
     }
 
-    out(['mode' => $dAdmin ? 'admin' : 'client',
+    out(['kinds' => cnp_call_kinds(), 'mode' => $dAdmin ? 'admin' : 'client',
         'title' => $dAdmin ? Db::adminName($dAdmin)
             : ($dClient ? clientLabel($dClient)
                 : ($dSkip[$dNum] ?? (cnp_book_names([$dNum])[$dNum] ?? $dNum))),
@@ -9041,8 +9041,10 @@ case 'call_note_save':                   // η καταγραφή του agent
         $upd['summary'] = mb_substr(trim((string) $in['summary']), 0, 500) ?: null;
     }
     if (array_key_exists('category', $in)) {
-        $upd['category'] = in_array($in['category'], ['support', 'technical', 'training',
-            'consulting', 'sales', 'billing', 'complaint', 'other'], true) ? $in['category'] : null;
+        /* (08/12/2026) ΜΙΑ λίστα κατηγοριών: η ίδια με τον μαζικό χαρακτηρισμό (cnp_call_kinds).
+           Πριν η καρτέλα κλήσης έγραφε άλλα κλειδιά (technical/training…) και η ίδια δουλειά
+           μετριόταν σε δύο κουβάδες. */
+        $upd['category'] = isset(cnp_call_kinds()[(string) $in['category']]) ? (string) $in['category'] : null;
     }
     if (array_key_exists('bill', $in)) {
         $upd['bill_status'] = $nBill;
