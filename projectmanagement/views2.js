@@ -1229,6 +1229,8 @@ function openOffer(o, d) {
         <div><label class="lbl">Στάδιο</label><select class="inp" id="oStage">
           ${d.stages.map(s => `<option value="${s.key}" ${s.key === o.stage ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select></div>
         <div><label class="lbl">Αναμ. κλείσιμο</label><input type="date" class="inp" id="oExp" value="${o.expected || ''}"></div>
+        ${(d.items || []).length ? `<div><label class="lbl">Είδος (στόχοι)</label><select class="inp" id="oItem"><option value="">αυτόματα από τον τίτλο</option>
+          ${d.items.map(it => `<option value="${it.id}"${it.id === o.item ? ' selected' : ''}>${esc(it.name)}</option>`).join('')}</select></div>` : ''}
         <div><label class="lbl">Υπεύθυνος</label><select class="inp" id="oAsg">${(() => { const cur = isNew ? S.boot.me.id : (o.assignee || 0);
           return (cur ? '' : '<option value="" selected>—</option>') + (!cur || S.boot.admins.some(a => a.id === cur) ? '' : `<option value="${cur}" selected>${esc(adminName(cur))}</option>`)
             + S.boot.admins.map(a => `<option value="${a.id}"${a.id === cur ? ' selected' : ''}>${esc(a.name)}</option>`).join(''); })()}</select></div>
@@ -1259,7 +1261,7 @@ function openOffer(o, d) {
     const forTask = openOffer._task || 0; openOffer._task = 0;
     const r = await api('save_offer', {offer: o.id || 0, title: $('#oTitle').value, client: +$('#oClientId').value || 0,
       amount: $('#oAmount').value !== '' ? +$('#oAmount').value : null, stage: $('#oStage').value,
-      expected: $('#oExp').value || null, descr: rteVal('oDescr'), task: forTask, assignee: +$('#oAsg').value || 0}).catch(e => ({err: e.message}));
+      expected: $('#oExp').value || null, descr: rteVal('oDescr'), task: forTask, assignee: +$('#oAsg').value || 0, ...($('#oItem') ? {item: +$('#oItem').value || 0} : {})}).catch(e => ({err: e.message}));
     if (r.err) { openOffer._task = forTask; toast(r.err, true); return; }
     toast(forTask ? 'Αποθηκεύτηκε και δέθηκε με την εργασία #' + forTask : 'Αποθηκεύτηκε'); closeDrawer();
     if (forTask && window.CNP.openTask) { window.CNP.openTask(forTask); } else { R.offers(); }
@@ -2023,8 +2025,7 @@ R.targets = async function (ym) {
       <circle cx="29" cy="29" r="${r}" fill="none" stroke="${cl}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${off}"/>
     </svg><div class="v" style="font-size:12px">${pct === null ? '—' : pct + '%'}</div></div>`;
   };
-  const srcTxt = t => [t.src.lead ? t.src.lead + ' από leads' : '', t.src.manual ? t.src.manual + ' χειροκίνητα' : '',
-    t.src.whmcs ? t.src.whmcs + ' από WHMCS' : ''].filter(Boolean).join(' · ');
+  const srcTxt = t => t.open && t.open.n ? t.open.n + ' ανοιχτ' + (t.open.n === 1 ? 'ή προσφορά' : 'ές προσφορές') + (t.open.value > 0 ? ' · ' + fmtEur(t.open.value) : '') : '';
 
   c.innerHTML = crmTabs('targets') + `
   <div style="display:flex;gap:11px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
@@ -2033,7 +2034,7 @@ R.targets = async function (ym) {
     <button class="btn btn-p btn-sm" id="tgAdd" style="margin-left:auto">${I.plus} Νέος στόχος</button>
   </div>
   <div class="mut" style="font-size:12px;margin-bottom:14px">Τα είδη είναι <b>ελεύθερα</b> (π.χ. RxVision, PharmacyOne, Notion) — δεν χρειάζεται να υπάρχουν στο WHMCS.
-    Οι πωλήσεις μετρούν από <b>κερδισμένα leads</b> (γραμμές προϊόντων του deal), από <b>χειροκίνητη καταχώρηση</b> και, αν το συνδέσεις, από το <b>WHMCS</b>.</div>
+    Οι πωλήσεις έρχονται <b>από τις Προσφορές</b>: κάθε <b>αποδεκτή</b> προσφορά του μήνα μετρά στο είδος της (πεδίο «Είδος» στην προσφορά ή αυτόματα από τον τίτλο).</div>
   <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px">
   ${d.cards.length ? d.cards.map(t => {
     const pct = t.tUnits > 0 ? Math.round(t.units / t.tUnits * 100) : null;
@@ -2081,10 +2082,7 @@ function openTargetDrawer(card, d) {
   const ovPct = card && card.tUnits > 0 ? Math.round(card.units / card.tUnits * 100) : null;
   const actBy = {}; if (card) { card.people.forEach(p => actBy[p.admin] = p); }
   const tgtBy = {}; if (card) { card.people.forEach(p => { if (p.tUnits || p.tValue) tgtBy[p.admin] = p; }); }
-  const srcLbl = {lead: ['Lead', 'pill-ok'], manual: ['Χειροκίνητα', 'pill-info'], whmcs: ['WHMCS', 'pill-warn']};
   const names = [...new Set([...d.cards.map(x => x.name), ...(d.suggest || [])])];
-  let pids = card ? card.pids.slice() : [];
-  const pName = id => { const p = d.products.find(x => x.id === id); return p ? (p.group ? p.group + ' › ' : '') + p.name : '#' + id; };
   dr.innerHTML = `
   <div class="drawer-h"><h2>${isNew ? 'Νέος στόχος' : esc(card.name)}</h2><button class="drawer-x" id="dX">✕</button></div>
   <div class="drawer-b">
@@ -2108,27 +2106,18 @@ function openTargetDrawer(card, d) {
         ${card && (card.tUnits || card.tValue) ? `<button class="btn btn-o" id="ovDel" style="color:var(--bad)">${I.trash} Διαγραφή</button>` : ''}</div>
     </div></div>
 
-    ${!isNew ? `<div class="card"><div class="card-h">${I.chart} Πωλήσεις μήνα <span class="kb-n">${card.sales.length}</span></div><div class="card-b">
-      ${card.sales.length ? card.sales.map(x => `<div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap;font-size:12.5px">
+    ${!isNew ? `<div class="card"><div class="card-h">${I.chart} Αποδεκτές προσφορές μήνα <span class="kb-n">${card.sales.length}</span></div><div class="card-b">
+      ${card.sales.length ? card.sales.map(x => `<div data-gooffer="${x.id}" style="display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap;font-size:12.5px;cursor:pointer" title="Άνοιξε την προσφορά">
         <span class="mut" style="width:44px">${dShort(x.date)}</span>
-        <span class="pill ${srcLbl[x.src][1]}">${srcLbl[x.src][0]}</span>
-        <div style="flex:1;min-width:140px"><b>${esc(x.client || '—')}</b>${x.note ? ` <span class="mut">· ${esc(x.note)}</span>` : ''}
-          <div class="mut" style="font-size:11px">${esc(x.sellerName || 'χωρίς πωλητή')}</div></div>
-        <span style="white-space:nowrap">${num(x.units)} × · <b>${fmtEur(x.value)}</b></span>
-        ${x.src === 'manual' && (x.mine || S.boot.me.full) ? `<button class="btn btn-sm btn-o" data-sdel="${x.id}" style="color:var(--bad);padding:1px 7px" title="Διαγραφή καταχώρησης">✕</button>` : ''}
-      </div>`).join('') : '<div class="mut" style="font-size:12px">Καμία πώληση αυτόν τον μήνα.</div>'}
-      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><b style="font-size:12.5px">+ Καταχώρηση πώλησης</b>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:6px">
-          <div><label class="lbl">Ημερομηνία</label><input type="date" class="inp" id="tsD" value="${d.ym === today().slice(0, 7) ? today() : d.ym + '-01'}" style="width:150px"></div>
-          <div><label class="lbl">Πωλητής</label><select class="inp" id="tsS" style="width:160px"><option value="">—</option>${d.sellers.map(s => `<option value="${s.id}" ${s.id === S.boot.me.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
-          <div><label class="lbl">Τεμ.</label><input type="number" step="0.01" class="inp" id="tsU" value="1" style="width:80px"></div>
-          <div><label class="lbl">Αξία €</label><input type="number" step="0.01" class="inp" id="tsV" style="width:110px"></div>
-          <div style="flex:1;min-width:170px"><label class="lbl">Πελάτης</label><input class="inp" id="tsC" list="tsCL" autocomplete="off" placeholder="ψάξε πελάτη… (προαιρετικά)"><datalist id="tsCL"></datalist><input type="hidden" id="tsCI"></div>
-          <div style="flex-basis:100%;display:flex;gap:8px"><input class="inp" id="tsN" placeholder="σημείωση (προαιρετικά)" style="flex:1"><button class="btn btn-p" id="tsAdd">Καταχώρηση</button></div>
-        </div></div>
+        <div style="flex:1;min-width:140px"><b>${esc(x.client || x.note)}</b>${x.client ? ` <span class="mut">· ${esc(x.note)}</span>` : ''}
+          <div class="mut" style="font-size:11px">${esc(x.sellerName || 'χωρίς πωλητή')}${x.auto ? ' · αντιστοίχιση από τον τίτλο' : ''}</div></div>
+        <b style="white-space:nowrap">${fmtEur(x.value)}</b>
+      </div>`).join('') : '<div class="mut" style="font-size:12px">Καμία αποδεκτή προσφορά αυτόν τον μήνα.</div>'}
+      ${card.open && card.open.n ? `<div class="mut" style="font-size:12px;margin-top:9px">${I.clock} Σε εξέλιξη: <b>${card.open.n}</b> ανοιχτ${card.open.n === 1 ? 'ή προσφορά' : 'ές προσφορές'}${card.open.value > 0 ? ' · ' + fmtEur(card.open.value) : ''}</div>` : ''}
+      <div class="mut" style="font-size:11.5px;margin-top:9px">Οι πωλήσεις έρχονται μόνο από τις Προσφορές — όταν μια προσφορά γίνει «Αποδεκτή», μετρά εδώ.</div>
     </div></div>
 
-    <div class="card"><div class="card-h">${I.users} Στόχος ανά πωλητή <span class="mut" style="font-weight:400;font-size:11px;margin-left:auto">πωλητής = ο υπεύθυνος του lead / όποιος δηλώθηκε στην πώληση</span></div>
+    <div class="card"><div class="card-h">${I.users} Στόχος ανά πωλητή <span class="mut" style="font-weight:400;font-size:11px;margin-left:auto">πωλητής = ο υπεύθυνος της προσφοράς</span></div>
       <div class="card-b">
       ${d.sellers.map(s => {
         const a = actBy[s.id] || {units: 0, value: 0};
@@ -2148,12 +2137,9 @@ function openTargetDrawer(card, d) {
 
     <details class="card"><summary class="card-h" style="cursor:pointer">${I.gear} Ρυθμίσεις είδους</summary><div class="card-b">
       <label class="lbl">Όνομα</label><input class="inp" id="tiName" value="${esc(card.name)}">
-      <label class="lbl" style="margin-top:10px">Λέξεις αναγνώρισης στα leads</label>
+      <label class="lbl" style="margin-top:10px">Λέξεις αναγνώρισης</label>
       <input class="inp" id="tiKw" value="${esc(card.keywords)}" placeholder="${esc(card.name)}">
-      <div class="mut" style="font-size:11.5px;margin-top:4px">Με κόμμα. Μια γραμμή προϊόντος σε κερδισμένο lead μετρά εδώ όταν το όνομά της περιέχει μία από αυτές. Κενό = το όνομα του είδους.</div>
-      <label class="lbl" style="margin-top:10px">Σύνδεση με προϊόντα WHMCS (προαιρετικά)</label>
-      <div id="tiPids" style="display:flex;gap:6px;flex-wrap:wrap"></div>
-      <select class="inp" id="tiPadd" style="margin-top:6px"><option value="">+ πρόσθεσε προϊόν WHMCS…</option>${d.products.map(p => `<option value="${p.id}">${esc(p.group ? p.group + ' › ' : '')}${esc(p.name)}</option>`).join('')}</select>
+      <div class="mut" style="font-size:11.5px;margin-top:4px">Με κόμμα. Μια προσφορά χωρίς ρητό «Είδος» μετρά εδώ όταν ο τίτλος της περιέχει μία από αυτές. Κενό = το όνομα του είδους.</div>
       <div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-p" id="tiSave">Αποθήκευση είδους</button>
         <button class="btn btn-o" id="tiDel" style="margin-left:auto;color:var(--bad)">${I.trash} Απόσυρση είδους</button></div>
     </div></details>` : ''}
@@ -2192,33 +2178,14 @@ function openTargetDrawer(card, d) {
     await api('save_ptarget', {item: itemId, admin: +b.dataset.sudel, units: 0, value: 0});
     toast('Στόχος πωλητή διαγράφηκε'); tgReopen(ym, itemId);
   });
-  clientAuto('tsC', 'tsCL', 'tsCI');
-  $('#tsAdd', dr).onclick = async () => {
-    const r = await api('target_sale_save', {item: itemId, date: $('#tsD', dr).value, seller: +$('#tsS', dr).value || 0,
-      units: +$('#tsU', dr).value || 0, value: +$('#tsV', dr).value || 0, client: +$('#tsCI', dr).value || 0, note: $('#tsN', dr).value}).catch(e => ({err: e.message}));
-    if (r.err) { toast(r.err, true); return; }
-    toast('Η πώληση καταχωρίστηκε'); tgReopen(ym, itemId);
-  };
-  $$('[data-sdel]', dr).forEach(b => b.onclick = async () => {
-    if (!(await cnpConfirm('Διαγραφή αυτής της καταχώρησης πώλησης;', {danger: true, ok: I.trash + ' Διαγραφή'}))) return;
-    const r = await api('target_sale_del', {id: +b.dataset.sdel}).catch(e => ({err: e.message}));
-    if (r.err) { toast(r.err, true); return; }
-    toast('Διαγράφηκε'); tgReopen(ym, itemId);
-  });
-  const paintPids = () => {
-    $('#tiPids', dr).innerHTML = pids.length ? pids.map(id => `<span class="pill pill-info">${esc(pName(id))} <b data-pdel="${id}" style="cursor:pointer;margin-left:4px">✕</b></span>`).join('')
-      : '<span class="mut" style="font-size:12px">Καμία σύνδεση — μετρούν μόνο leads & χειροκίνητες.</span>';
-    $$('[data-pdel]', dr).forEach(x => x.onclick = () => { pids = pids.filter(p => p !== +x.dataset.pdel); paintPids(); });
-  };
-  paintPids();
-  $('#tiPadd', dr).onchange = e => { const v = +e.target.value; if (v && !pids.includes(v)) { pids.push(v); paintPids(); } e.target.value = ''; };
+  $$('[data-gooffer]', dr).forEach(x => x.onclick = () => { closeDrawer(); go('offers', +x.dataset.gooffer); });
   $('#tiSave', dr).onclick = async () => {
-    const r = await api('target_item_save', {id: itemId, name: $('#tiName', dr).value, keywords: $('#tiKw', dr).value, pids}).catch(e => ({err: e.message}));
+    const r = await api('target_item_save', {id: itemId, name: $('#tiName', dr).value, keywords: $('#tiKw', dr).value}).catch(e => ({err: e.message}));
     if (r.err) { toast(r.err, true); return; }
     toast('Το είδος αποθηκεύτηκε'); tgReopen(ym, itemId);
   };
   $('#tiDel', dr).onclick = async () => {
-    if (!(await cnpConfirm('Απόσυρση του είδους «' + card.name + '»; Σβήνονται οι στόχοι του· οι χειροκίνητες πωλήσεις μένουν ως ιστορικό.', {danger: true, ok: I.trash + ' Απόσυρση'}))) return;
+    if (!(await cnpConfirm('Απόσυρση του είδους «' + card.name + '»; Σβήνονται οι στόχοι του· οι προσφορές δεν αλλάζουν.', {danger: true, ok: I.trash + ' Απόσυρση'}))) return;
     await api('target_item_del', {id: itemId});
     toast('Το είδος αποσύρθηκε'); closeDrawer(); R.targets(ym);
   };

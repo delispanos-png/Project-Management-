@@ -4905,8 +4905,7 @@ function cnp_action_cap($action)
         $add('clients.crm.edit', ['save_lead', 'lead_merge', 'lead_task_save', 'lead_task_toggle',
             'lead_task_del', 'lead_product_save', 'lead_product_del', 'lead_value_save', 'move_lead',
             'interaction', 'followup_done', 'comm_save', 'comm_note_add', 'comm_note_del', 'campaign_save', 'campaign_del', 'campaign_add_lead',
-            'campaign_remove_lead', 'save_ptarget', 'del_ptarget', 'target_item_save', 'target_item_del',
-            'target_sale_save', 'target_sale_del']);
+            'campaign_remove_lead', 'save_ptarget', 'del_ptarget', 'target_item_save', 'target_item_del']);
         $add('clients.crm|admin.settings', ['lead_fields']);
         $add('clients.import', ['leads_export', 'leads_import_preview', 'leads_import_commit']);
         $add('clients.offers', ['offers', 'offer_track', 'offer_timeline', 'offer_comments',
@@ -12128,6 +12127,7 @@ case 'offers':
             'quote' => $o->quoteid ? (int) $o->quoteid : null, 'quoteStage' => $o->quote_stage,
             'assignee' => $o->assignee ? (int) $o->assignee : null,
             'expected' => $o->expected_close, 'descr' => $o->descr, 'lead' => $o->lead_id ? (int) $o->lead_id : null,
+            'item' => !empty($o->item_id) ? (int) $o->item_id : null,
             /* Παρακολούθηση: πότε φύγε, αν απάντησαν, πότε ξαναχτυπάμε. Οι μέρες
                υπολογίζονται εδώ ώστε η οθόνη να μη μαντεύει ζώνες ώρας. */
             'sentAt' => $o->sent_at, 'repliedAt' => $o->replied_at, 'reply' => $o->reply,
@@ -12148,7 +12148,9 @@ case 'offers':
             'validIn' => ($o->quote_validuntil && strpos((string) $o->quote_validuntil, '0000') !== 0)
                 ? (int) floor((strtotime((string) $o->quote_validuntil) - strtotime('today')) / 86400) : null];
     }
-    out(['stages' => $stages, 'offers' => $offers]);
+    $tgItemsO = Capsule::schema()->hasTable('mod_cpm_target_items')
+        ? Capsule::table('mod_cpm_target_items')->where('active', 1)->orderBy('name')->get(['id', 'name'])->map(function ($r) { return ['id' => (int) $r->id, 'name' => (string) $r->name]; })->all() : [];
+    out(['stages' => $stages, 'offers' => $offers, 'items' => $tgItemsO]);
 
 case 'delete_offer':
     $od7 = Db::offer((int) ($in['offer'] ?? 0));
@@ -12219,7 +12221,11 @@ case 'save_offer':
         'closed_at' => Db::offerStages()[$stage][2] ? (($oid && !empty($o->closed_at)) ? $o->closed_at : date('Y-m-d H:i:s')) : null];
     /* Η φόρμα δεν έχει πεδίο χειριστή: χωρίς αυτόν τον έλεγχο κάθε αποθήκευση έσβηνε την ανάθεση (05/11/2026). */
     if (array_key_exists('assignee', $in)) { $data['assignee'] = (int) $in['assignee'] ?: null; }
-    elseif (!$oid) { $data['assignee'] = $adminId; }   // νέα χωρίς επιλογή → υπεύθυνος ο δημιουργός
+    elseif (!$oid) { $data['assignee'] = $adminId; }
+    if (array_key_exists('item', $in)) {   // είδος για τους στόχους πωλήσεων (κενό = αυτόματα από τον τίτλο)
+        $itI = (int) $in['item'];
+        $data['item_id'] = $itI && Capsule::table('mod_cpm_target_items')->where('id', $itI)->exists() ? $itI : null;
+    }   // νέα χωρίς επιλογή → υπεύθυνος ο δημιουργός
     if (!$oid) {
         $data['created_by'] = $adminId;
     }
@@ -12993,50 +12999,37 @@ case 'targets':
     foreach (Capsule::table('mod_cpm_item_targets')->get() as $t) {
         $tg[(int) $t->item_id][(int) $t->admin_id] = [(float) $t->target_units, (float) $t->target_value, (int) $t->id];
     }
-    $sales = [];
-    foreach (Capsule::table('mod_cpm_target_sales')->whereBetween('sold_on', [$from, $to])->get() as $sx) {
-        $sales[(int) $sx->item_id][] = ['src' => 'manual', 'id' => (int) $sx->id, 'date' => (string) $sx->sold_on,
-            'seller' => (int) $sx->admin_id, 'client' => $sx->client_id ? clientLabel((int) $sx->client_id) : '',
-            'units' => (float) $sx->units, 'value' => (float) $sx->value, 'note' => (string) ($sx->note ?? ''),
-            'mine' => (int) $sx->created_by === $adminId];
-    }
     $kw = [];
     foreach ($tgItems as $it) {
         $kw[(int) $it->id] = array_values(array_filter(array_map($tgNorm, explode(',', (string) ($it->keywords ?: $it->name)))));
     }
-    foreach (Capsule::table('mod_cpm_leads as l')->join('mod_cpm_lead_products as p', 'p.lead_id', '=', 'l.id')
-                 ->where('l.stage', 'won')->whereBetween('l.closed_at', [$from . ' 00:00:00', $to . ' 23:59:59'])
-                 ->get(['l.id', 'l.company', 'l.contact', 'l.assignee', 'l.closed_at', 'p.name', 'p.qty', 'p.unit_price']) as $r) {
-        $nm = $tgNorm($r->name);
+    /* ΠΗΓΗ = ΚΥΚΛΩΜΑ ΠΡΟΣΦΟΡΩΝ (08/12/2026, «να έρχονται από τις προσφορές, όχι με το χέρι»).
+       Είδος προσφοράς: ρητό (offers.item_id) ή αυτόματα όταν ο τίτλος/τύπος περιέχει λέξη του είδους. */
+    $offItems = function ($o) use ($kw, $tgNorm) {
+        if ($o->item_id && isset($kw[(int) $o->item_id])) { return [(int) $o->item_id]; }
+        $hay = $tgNorm($o->title . ' ' . ($o->kind ?: ''));
+        $ids = [];
         foreach ($kw as $iid => $ks) {
-            foreach ($ks as $k) {
-                if ($k !== '' && mb_strpos($nm, $k) !== false) {
-                    $q = (float) $r->qty > 0 ? (float) $r->qty : 1.0;
-                    $sales[$iid][] = ['src' => 'lead', 'id' => (int) $r->id, 'date' => substr((string) $r->closed_at, 0, 10),
-                        'seller' => (int) $r->assignee, 'client' => (string) ($r->company ?: $r->contact),
-                        'units' => $q, 'value' => round($q * (float) $r->unit_price, 2), 'note' => (string) $r->name, 'mine' => false];
-                    break;
-                }
-            }
+            foreach ($ks as $k) { if ($k !== '' && mb_strpos($hay, $k) !== false) { $ids[] = $iid; break; } }
         }
-    }
-    $pidItem = [];
-    foreach ($tgItems as $it) {
-        foreach (array_filter(array_map('intval', explode(',', (string) $it->whmcs_pids))) as $pp) { $pidItem[$pp][] = (int) $it->id; }
-    }
-    if ($pidItem) {
-        $lead2seller = [];
-        foreach (Capsule::table('mod_cpm_leads')->where('clientid', '>', 0)->where('assignee', '>', 0)
-            ->orderBy('id')->get(['clientid', 'assignee']) as $l) {
-            $lead2seller[(int) $l->clientid] = (int) $l->assignee;   // τελευταίο lead κερδίζει
-        }
-        $pnm = Capsule::table('tblproducts')->whereIn('id', array_keys($pidItem))->pluck('name', 'id')->all();
-        foreach (Capsule::table('tblhosting')->whereIn('packageid', array_keys($pidItem))->whereBetween('regdate', [$from, $to])
-            ->whereNotIn('domainstatus', ['Cancelled', 'Fraud'])->get(['id', 'packageid', 'userid', 'amount', 'regdate']) as $r) {
-            foreach ($pidItem[(int) $r->packageid] as $iid) {
-                $sales[$iid][] = ['src' => 'whmcs', 'id' => (int) $r->id, 'date' => (string) $r->regdate,
-                    'seller' => $lead2seller[(int) $r->userid] ?? 0, 'client' => clientLabel((int) $r->userid),
-                    'units' => 1.0, 'value' => (float) $r->amount, 'note' => (string) ($pnm[(int) $r->packageid] ?? ''), 'mine' => false];
+        return $ids;
+    };
+    $sales = []; $open = [];
+    foreach (Capsule::table('mod_cpm_offers as o')->leftJoin('tblquotes as q', 'q.id', '=', 'o.quoteid')
+                 ->where(function ($w) use ($from, $to) {
+                     $w->where(function ($x) use ($from, $to) { $x->where('o.stage', 'accepted')->whereBetween('o.closed_at', [$from . ' 00:00:00', $to . ' 23:59:59']); })
+                       ->orWhereIn('o.stage', ['new', 'draft', 'sent']);
+                 })
+                 ->get(['o.id', 'o.title', 'o.kind', 'o.stage', 'o.item_id', 'o.amount', 'o.quoteid', 'o.clientid', 'o.assignee', 'o.created_by', 'o.closed_at', 'q.total as qtotal']) as $o) {
+        $val = $o->quoteid && $o->qtotal !== null ? (float) $o->qtotal : (float) ($o->amount ?? 0);
+        foreach ($offItems($o) as $iid) {
+            if ($o->stage === 'accepted') {
+                $sales[$iid][] = ['src' => 'offer', 'id' => (int) $o->id, 'date' => substr((string) $o->closed_at, 0, 10),
+                    'seller' => (int) ($o->assignee ?: $o->created_by), 'client' => $o->clientid ? clientLabel((int) $o->clientid) : '',
+                    'units' => 1.0, 'value' => $val, 'note' => (string) $o->title, 'auto' => !$o->item_id];
+            } else {
+                $open[$iid] = $open[$iid] ?? ['n' => 0, 'value' => 0.0];
+                $open[$iid]['n']++; $open[$iid]['value'] += $val;
             }
         }
     }
@@ -13045,7 +13038,7 @@ case 'targets':
         $iid = (int) $it->id;
         $list = $sales[$iid] ?? [];
         if (!$it->active && !$list) { continue; }
-        $agg = []; $ou = 0.0; $ov = 0.0; $src = ['manual' => 0, 'lead' => 0, 'whmcs' => 0];
+        $agg = []; $ou = 0.0; $ov = 0.0; $src = ['offer' => 0];
         foreach ($list as $sx) {
             $a = (int) $sx['seller'];
             $agg[$a] = $agg[$a] ?? [0.0, 0.0];
@@ -13070,7 +13063,7 @@ case 'targets':
             'active' => (bool) $it->active,
             'tUnits' => $ovT[0], 'tValue' => $ovT[1], 'tid' => $ovT[2], 'units' => $ou, 'value' => round($ov, 2),
             'people' => $people, 'unattrUnits' => $agg[0][0] ?? 0, 'unattrValue' => round($agg[0][1] ?? 0, 2),
-            'src' => $src, 'sales' => $list];
+            'src' => $src, 'sales' => $list, 'open' => $open[$iid] ?? ['n' => 0, 'value' => 0.0]];
     }
     usort($cards, function ($x, $y) {
         $hx = ($x['tUnits'] || $x['tValue'] || $x['units']) ? 1 : 0; $hy = ($y['tUnits'] || $y['tValue'] || $y['units']) ? 1 : 0;
@@ -13124,14 +13117,11 @@ case 'target_item_save':                 // νέο / διόρθωση είδου
     }
     out(['ok' => true, 'id' => $tiId]);
 
-case 'target_item_del':                  // απόκρυψη είδους + οι στόχοι του (οι χειροκίνητες πωλήσεις μένουν ως ιστορικό)
+case 'target_item_del':                  // απόσυρση είδους + οι στόχοι του· οι προσφορές απλώς χάνουν τη ρητή αντιστοίχιση
     $tiId = (int) ($in['id'] ?? 0);
     Capsule::table('mod_cpm_item_targets')->where('item_id', $tiId)->delete();
-    if (Capsule::table('mod_cpm_target_sales')->where('item_id', $tiId)->exists()) {
-        Capsule::table('mod_cpm_target_items')->where('id', $tiId)->update(['active' => 0]);
-    } else {
-        Capsule::table('mod_cpm_target_items')->where('id', $tiId)->delete();
-    }
+    Capsule::table('mod_cpm_offers')->where('item_id', $tiId)->update(['item_id' => null]);
+    Capsule::table('mod_cpm_target_items')->where('id', $tiId)->delete();
     out(['ok' => true]);
 
 case 'save_ptarget':                     // στόχος είδους: εταιρικός (admin 0) ή ανά πωλητή
@@ -13150,29 +13140,6 @@ case 'save_ptarget':                     // στόχος είδους: εται�
 
 case 'del_ptarget':
     Capsule::table('mod_cpm_item_targets')->where('id', (int) ($in['id'] ?? 0))->delete();
-    out(['ok' => true]);
-
-case 'target_sale_save':                 // χειροκίνητη πώληση (π.χ. RxVision που δεν περνά από WHMCS)
-    $tsItem = (int) ($in['item'] ?? 0);
-    if (!$tsItem || !Capsule::table('mod_cpm_target_items')->where('id', $tsItem)->exists()) { fail('Το είδος δεν βρέθηκε'); }
-    $tsDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($in['date'] ?? '')) ? $in['date'] : date('Y-m-d');
-    $tsUnits = round((float) ($in['units'] ?? 1), 2);
-    if ($tsUnits <= 0) { fail('Η ποσότητα πρέπει να είναι πάνω από 0'); }
-    $tsSeller = (int) ($in['seller'] ?? 0);
-    if ($tsSeller && !Capsule::table('tbladmins')->where('id', $tsSeller)->exists()) { fail('Άγνωστος πωλητής'); }
-    $tsCli = (int) ($in['client'] ?? 0);
-    if ($tsCli && !Capsule::table('tblclients')->where('id', $tsCli)->exists()) { fail('Άγνωστος πελάτης'); }
-    Capsule::table('mod_cpm_target_sales')->insert(['item_id' => $tsItem, 'admin_id' => $tsSeller ?: null, 'sold_on' => $tsDate,
-        'units' => $tsUnits, 'value' => max(0, round((float) ($in['value'] ?? 0), 2)), 'client_id' => $tsCli ?: null,
-        'note' => mb_substr(trim(preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', (string) ($in['note'] ?? ''))), 0, 200) ?: null,
-        'created_by' => $adminId, 'created_at' => date('Y-m-d H:i:s')]);
-    out(['ok' => true]);
-
-case 'target_sale_del':                  // μόνο όποιος την καταχώρισε (ή Full)
-    $tsRow = Capsule::table('mod_cpm_target_sales')->where('id', (int) ($in['id'] ?? 0))->first();
-    if (!$tsRow) { fail('Η καταχώρηση δεν βρέθηκε', 404); }
-    if (!$FULL && (int) $tsRow->created_by !== $adminId) { fail('Διαγράφεις μόνο δικές σου καταχωρήσεις', 403); }
-    Capsule::table('mod_cpm_target_sales')->where('id', (int) $tsRow->id)->delete();
     out(['ok' => true]);
 
 /* ================= ΠΕΛΑΤΗΣ 360 ================= */
