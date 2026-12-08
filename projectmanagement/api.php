@@ -1984,7 +1984,7 @@ function cnp_settings_keys()
         'ticket_autoclose', 'ticket_autoclose_days', 'strict_areas', 'overrun_on', 'overrun_pct',
         'cards_on', 'cards_team', 'cards_esc_team', 'cards_age_days', 'cards_idle_days', 'cards_unassigned_days',
         'storage_driver', 's3_endpoint', 's3_region', 's3_bucket', 's3_key', 's3_secret', 's3_prefix',
-        'goodday_token', 'goodday_tz'];
+        'goodday_token', 'goodday_tz', 'nudge_on', 'nudge_hours', 'nudge_esc_days'];
 }
 
 /** Token GoodDay (εισαγωγή εργασιών): κρυπτογραφημένο στη βάση, ΠΟΤΕ προς τον browser/logs. */
@@ -3644,7 +3644,7 @@ function cnp_notif_display($type, $title)
 {
     $t = preg_replace('/^\?{2,}\s*/u', '', (string) $title);
     if ($t !== (string) $title) {   // υπήρχε «????» → το emoji χάθηκε → ξαναβάλ' το
-        $ic = ['assign' => '📌', 'comment' => '💬', 'done' => '✅', 'due' => '📅',
+        $ic = ['assign' => '📌', 'comment' => '💬', 'done' => '✅', 'due' => '📅', 'followup' => '📣',
             'help' => '🆘', 'recurring' => '🔁', 'info' => '🔔'][$type] ?? '🔔';
         $t = $ic . ' ' . $t;
     }
@@ -6012,6 +6012,15 @@ case 'myday':
             'leadName' => $t->company ?: $t->contact ?: ('lead #' . $t->lead_id),
             'by' => (int) $t->created_by !== $adminId ? Db::adminName((int) $t->created_by) : ''];
     }
+    /* ΕΝΕΡΓΕΙΕΣ ΠΡΟΣ ΠΕΛΑΤΕΣ που δεν φαίνονταν πουθενά αλλού (08/12/2026): follow-up επικοινωνιών
+       πελάτη και προσφορές χωρίς απάντηση & χωρίς follow-up. Ίδια πηγή με το push (Nudge). */
+    $custFollow = [];
+    try {
+        require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Nudge.php';
+        foreach ((\WHMCS\Module\Addon\CloudonProjects\Nudge::items($adminId)[$adminId] ?? []) as $nuIt) {
+            if (in_array($nuIt['k'], ['comm', 'nofup'], true)) { $custFollow[] = $nuIt; }
+        }
+    } catch (\Throwable $e) { }
     $follows = [];
     foreach (Capsule::table('mod_cpm_leads')->where('assignee', $adminId)->whereNotIn('stage', ['won', 'lost'])
         ->whereNotNull('next_action')->where('next_action', '<=', $today)->get() as $ld) {
@@ -6538,7 +6547,7 @@ case 'myday':
         'waiting' => ['n' => count($waiting)],
     ];
 
-    out(['newLeads' => $newLeads, 'newOffers' => $newOffers, 'crmTasks' => $crmTasks, 'kpi' => $kpi, 'claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
+    out(['newLeads' => $newLeads, 'custFollow' => $custFollow, 'newOffers' => $newOffers, 'crmTasks' => $crmTasks, 'kpi' => $kpi, 'claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
         'queue' => $queue, 'deadlines' => $dl, 'waiting' => $waiting,
         'events' => $evToday, 'timer' => $timerNow, 'doneToday' => $doneToday, 'team' => $teamNow, 'teamScope' => $teamScope,
         'supervising' => $supervising, 'taskInfo' => (object) $taskInfo,
@@ -12958,6 +12967,12 @@ case 'followup_done':
         fail('interaction', 403);
     }
     Capsule::table('mod_cpm_interactions')->where('id', $i->id)->update(['followup_done' => 1]);
+    /* Το follow-up ενός lead ζει ΚΑΙ ως «επόμενη ενέργεια» του lead: αν είναι το ίδιο, κλείνει μαζί —
+       αλλιώς η υπενθύμιση (Μέρα μου / push) συνέχιζε για κάτι που έγινε (08/12/2026). */
+    if ($i->lead_id && $i->followup_date) {
+        Capsule::table('mod_cpm_leads')->where('id', (int) $i->lead_id)->where('next_action', $i->followup_date)
+            ->update(['next_action' => null, 'next_note' => null]);
+    }
     out(['ok' => true]);
 
 /* ================= ΣΤΟΧΟΙ ΠΡΟΪΟΝΤΩΝ ================= */

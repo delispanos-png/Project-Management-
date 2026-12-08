@@ -26,6 +26,7 @@ use WHMCS\Module\Addon\CloudonProjects\Auto;
 use WHMCS\Module\Addon\CloudonProjects\Deadlines;
 use WHMCS\Module\Addon\CloudonProjects\TicketIdle;
 use WHMCS\Module\Addon\CloudonProjects\Overrun;
+use WHMCS\Module\Addon\CloudonProjects\Nudge;
 
 require_once __DIR__ . '/../lib/Db.php';
 require_once __DIR__ . '/../lib/Notify.php';
@@ -33,6 +34,7 @@ require_once __DIR__ . '/../lib/Auto.php';
 require_once __DIR__ . '/../lib/Deadlines.php';
 require_once __DIR__ . '/../lib/TicketIdle.php';
 require_once __DIR__ . '/../lib/Overrun.php';
+require_once __DIR__ . '/../lib/Nudge.php';
 
 /* SLA breaches → automations (μία φορά ανά ticket, dedupe στο Auto::once) */
 try {
@@ -106,6 +108,17 @@ if ($cpmDay) try {
     }
 } catch (\Throwable $e) {
     echo '[' . date('H:i:s') . '] προθεσμίες ΣΦΑΛΜΑ: ' . $e->getMessage() . "\n";
+}
+
+/* 📣 Σκουντήματα προς τον πελάτη (08/12/2026): ΕΝΑ push ανά άνθρωπο στις ώρες σκουντήματος
+   (προεπιλογή 09 & 15) με ό,τι εκκρεμεί προς πελάτες + κλιμάκωση στον επικεφαλής. Dedupe μέσα. */
+if ($cpmDay) try {
+    $nuSent = Nudge::run(getenv('CPM_DRY') ? true : false);
+    if ($nuSent) {
+        echo '[' . date('H:i:s') . "] σκουντήματα πελατών: $nuSent\n";
+    }
+} catch (\Throwable $e) {
+    echo '[' . date('H:i:s') . '] σκουντήματα ΣΦΑΛΜΑ: ' . $e->getMessage() . "\n";
 }
 
 /* ⚠ Υπέρβαση εκτίμησης (ώρες / ημέρες): ο επικεφαλής της ομάδας μαθαίνει ότι κάποιος
