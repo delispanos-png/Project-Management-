@@ -834,6 +834,14 @@ class Db
                 $t->integer('assigned_by')->unsigned()->nullable();
             });
         }
+        /* Ανάθεση προσφοράς (08/12/2026): πότε/από ποιον + ack_at = ο υπεύθυνος την κίνησε. */
+        if ($s->hasTable('mod_cpm_offers') && !$s->hasColumn('mod_cpm_offers', 'assigned_at')) {
+            $s->table('mod_cpm_offers', function ($t) {
+                $t->dateTime('assigned_at')->nullable();
+                $t->integer('assigned_by')->unsigned()->nullable();
+                $t->dateTime('ack_at')->nullable();
+            });
+        }
         if (!$s->hasTable('mod_cpm_teams')) {
             $s->create('mod_cpm_teams', function ($t) {
                 $t->increments('id');

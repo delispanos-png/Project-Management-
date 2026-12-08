@@ -6997,6 +6997,16 @@ async function vMyDay() {
   });
   /* (08/12/2026) Lead που μου ανέθεσε άλλος και δεν έχει ακόμη επόμενη ενέργεια: μένει εδώ μέχρι
      να του βάλω follow-up (τότε περνά στο «Follow-ups πωλήσεων» του προγράμματος). */
+  (d.newOffers || []).forEach(x => att.push({sev: 3, lvl: 'warn', ic: I.doc, why: 'νέα προσφορά σε σένα', title: x.title,
+    sub: [x.client, x.by ? 'από ' + x.by : '', x.at ? dShort(String(x.at).slice(0, 10)) : ''].filter(Boolean).join(' · '),
+    act: 'Άνοιξε', on: () => go('offers', x.id)}));
+  (d.crmTasks || []).forEach(x => {
+    const od = !!x.due && x.due < today(), td = x.due === today();
+    att.push({sev: od ? 2 : 3, lvl: od ? 'bad' : 'warn', ic: I.target || I.funnel,
+      why: od ? 'εργασία CRM εκπρόθεσμη' : (td ? 'εργασία CRM σήμερα' : 'εργασία CRM σε σένα'), title: x.title,
+      sub: [x.leadName, x.by ? 'από ' + x.by : '', x.due ? 'έως ' + dShort(x.due) : ''].filter(Boolean).join(' · '),
+      act: 'Άνοιξε', on: async () => { const dd = await api('crm').catch(() => null); if (dd) { openLead((dd.leads || []).find(l => l.id === x.lead) || null, dd); } }});
+  });
   (d.newLeads || []).forEach(x => att.push({sev: 3, lvl: 'warn', ic: I.target || I.funnel, why: 'νέο lead σε σένα',
     title: x.who || 'Lead #' + x.lead, sub: (x.by ? 'από ' + x.by : '') + (x.at ? ' · ' + dShort(String(x.at).slice(0, 10)) : '') + (x.phone ? ' · ' + x.phone : ''),
     act: 'Άνοιξε', on: async () => { const dd = await api('crm').catch(() => null); if (dd) { openLead((dd.leads || []).find(l => l.id === x.lead) || null, dd); } }}));

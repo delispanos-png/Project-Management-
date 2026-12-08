@@ -857,7 +857,7 @@ R.timeteam = function () {
   return R.time();
 };
 
-R.offers = async function () {
+R.offers = async function (arg) {
   setTop('Προσφορές', 'Τι έχουμε προτείνει, σε ποιο στάδιο, πόσα παίζονται');
   const c = $('#content');
   cnpSkel(c, skel(5, 280));
@@ -874,13 +874,17 @@ R.offers = async function () {
   const hit = o => !st.q || norm([o.title, o.clientName, o.quote ? 'Q' + o.quote : ''].join(' ')).includes(norm(st.q));
   const shown = d.offers.filter(hit);
 
+  /* Υπεύθυνος προσφοράς (08/12/2026): επιλογή που κρατά και ανενεργό τρέχοντα, ώστε να μην αλλάζει σιωπηλά. */
+  const asgOpts = cur => (!cur || S.boot.admins.some(a => a.id === cur) ? '' : `<option value="${cur}" selected>${esc(adminName(cur))}</option>`)
+    + S.boot.admins.map(a => `<option value="${a.id}"${a.id === cur ? ' selected' : ''}>${esc(a.name)}</option>`).join('');
   const oChips = (o, sg) => `
     ${o.kind === 'pharmacyone' ? '<span class="pill pill-ph">PharmacyOne</span>' : ''}
     ${o.kind === 'pbx' ? '<span class="pill pill-pbx">Τηλ. κέντρο</span>' : ''}
     ${o.clientName ? `<span>${I.user} ${esc(o.clientName)}</span>` : ''}
     ${o.value > 0 ? `<b style="color:var(--ink)">${fmtEur(o.value)}</b>` : ''}
     ${o.quote ? `<span class="pill pill-info">Q${o.quote}</span>` : ''}
-    ${o.expected ? `<span class="${o.expected < today() && !sg.closed ? 'pill pill-bad' : ''}">${I.cal} ${dShort(o.expected)}</span>` : ''}`;
+    ${o.expected ? `<span class="${o.expected < today() && !sg.closed ? 'pill pill-bad' : ''}">${I.cal} ${dShort(o.expected)}</span>` : ''}
+    ${o.assignee ? `<span title="Υπεύθυνος">→ ${esc(String(adminName(o.assignee) || '').split(' ')[0])}</span>` : ''}`;
 
   const listMob = () => (shown.length ? '' : `<div class="card"><div class="empty" style="padding:44px 20px">
       <div class="big">${I.doc}</div>
@@ -935,7 +939,7 @@ R.offers = async function () {
         <span class="mut" style="font-weight:600;font-size:11.5px">— πρώτα όσες θέλουν κίνηση σήμερα</span></div>
       <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:900px">
         <thead><tr style="border-bottom:1px solid var(--line)">
-          ${th('Προσφορά')}${th('Πελάτης')}${th('Αξία')}${th('Στάλθηκε')}${th('Απάντηση')}${th('Follow-up')}${th('Ισχύς')}${th('')}
+          ${th('Προσφορά')}${th('Πελάτης')}${th('Υπεύθυνος')}${th('Αξία')}${th('Στάλθηκε')}${th('Απάντηση')}${th('Follow-up')}${th('Ισχύς')}${th('')}
         </tr></thead><tbody>
         ${rows.map(o => `<tr style="border-top:1px solid var(--line)">
           <td style="padding:8px 12px"><b class="lb-title" data-offer="${o.id}">${esc(o.title)}</b>
@@ -945,6 +949,9 @@ R.offers = async function () {
               ${o.project ? `${o.leadName ? ' · ' : ''}<span data-goprojof="${o.project}" style="cursor:pointer;color:var(--brand)">→ έργο</span>` : ''}
             </div></td>
           <td style="padding:8px 12px">${esc(o.clientName || '—')}</td>
+          <td style="padding:8px 12px">${cnpCan('clients.offers.edit')
+            ? `<select class="inp" data-oasg="${o.id}" style="padding:4px 6px;font-size:12px;min-width:120px"><option value="">—</option>${asgOpts(o.assignee)}</select>`
+            : esc(o.assignee ? adminName(o.assignee) : '—')}</td>
           <td style="padding:8px 12px;white-space:nowrap">${o.value > 0 ? fmtEur(o.value) : '<span class="mut">—</span>'}</td>
           <td style="padding:8px 12px;white-space:nowrap">${o.sentAt ? esc(dFull(o.sentAt)) : '<span class="mut">—</span>'}</td>
           <td style="padding:8px 12px">${replyPill(o)}</td>
@@ -1014,6 +1021,16 @@ R.offers = async function () {
     h.querySelector('.kb-gchev').classList.toggle('open', !st.closed[k]);
   });
   $$('.orow[data-offer]').forEach(r => r.onclick = () => openOffer(d.offers.find(o => o.id === +r.dataset.offer), d));
+  $$('[data-oasg]').forEach(s => s.onchange = async () => {
+    const r = await api('offer_assign', {offer: +s.dataset.oasg, assignee: +s.value || 0}).catch(e => ({err: e.message}));
+    if (r.err) { toast(r.err, true); } else { toast('Ο υπεύθυνος άλλαξε — ενημερώθηκε'); }
+    R.offers();
+  });
+  /* #/offers/<id> (ειδοποίηση ανάθεσης, «Η μέρα μου») → ανοίγει την προσφορά (08/12/2026). */
+  if (arg && /^\d+$/.test(String(arg))) {
+    const oo = d.offers.find(x => x.id === +arg);
+    if (oo) { openOffer(oo, d); } else { toast('Η προσφορά δεν βρέθηκε ή δεν σου είναι ορατή', true); }
+  }
   if (!MOB && !R.offers._dnd) {
     R.offers._dnd = 1;
     dnd('.ocard', '.ocol', async (card, col) => {
@@ -1212,6 +1229,9 @@ function openOffer(o, d) {
         <div><label class="lbl">Στάδιο</label><select class="inp" id="oStage">
           ${d.stages.map(s => `<option value="${s.key}" ${s.key === o.stage ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</select></div>
         <div><label class="lbl">Αναμ. κλείσιμο</label><input type="date" class="inp" id="oExp" value="${o.expected || ''}"></div>
+        <div><label class="lbl">Υπεύθυνος</label><select class="inp" id="oAsg">${(() => { const cur = isNew ? S.boot.me.id : (o.assignee || 0);
+          return (cur ? '' : '<option value="" selected>—</option>') + (!cur || S.boot.admins.some(a => a.id === cur) ? '' : `<option value="${cur}" selected>${esc(adminName(cur))}</option>`)
+            + S.boot.admins.map(a => `<option value="${a.id}"${a.id === cur ? ' selected' : ''}>${esc(a.name)}</option>`).join(''); })()}</select></div>
       </div>
       <label class="lbl" style="margin-top:11px">Σημειώσεις</label>
       ${rteHtml('oDescr', o.descr || '', 'Τι περιλαμβάνει η προσφορά…', {min: 120})}
@@ -1239,7 +1259,7 @@ function openOffer(o, d) {
     const forTask = openOffer._task || 0; openOffer._task = 0;
     const r = await api('save_offer', {offer: o.id || 0, title: $('#oTitle').value, client: +$('#oClientId').value || 0,
       amount: $('#oAmount').value !== '' ? +$('#oAmount').value : null, stage: $('#oStage').value,
-      expected: $('#oExp').value || null, descr: rteVal('oDescr'), task: forTask}).catch(e => ({err: e.message}));
+      expected: $('#oExp').value || null, descr: rteVal('oDescr'), task: forTask, assignee: +$('#oAsg').value || 0}).catch(e => ({err: e.message}));
     if (r.err) { openOffer._task = forTask; toast(r.err, true); return; }
     toast(forTask ? 'Αποθηκεύτηκε και δέθηκε με την εργασία #' + forTask : 'Αποθηκεύτηκε'); closeDrawer();
     if (forTask && window.CNP.openTask) { window.CNP.openTask(forTask); } else { R.offers(); }
