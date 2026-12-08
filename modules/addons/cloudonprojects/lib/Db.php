@@ -871,7 +871,7 @@ class Db
         }
 
         /* ΣΤΟΧΟΙ ΑΝΑ ΕΙΔΟΣ (08/12/2026): ελεύθερα είδη (RxVision, PharmacyOne, …), ανεξάρτητα από το WHMCS.
-           Πωλήσεις: κερδισμένα leads (γραμμές deal που ταιριάζουν στις λέξεις), χειροκίνητες, προαιρετικά WHMCS. */
+           Πωλήσεις = αποδεκτές προσφορές (offers.item_id ή λέξεις στον τίτλο). */
         if (!$s->hasTable('mod_cpm_target_items')) {
             $s->create('mod_cpm_target_items', function ($t) {
                 $t->increments('id');
@@ -895,19 +895,9 @@ class Db
                 $t->unique(['item_id', 'admin_id']);
             });
         }
-        if (!$s->hasTable('mod_cpm_target_sales')) {
-            $s->create('mod_cpm_target_sales', function ($t) {
-                $t->increments('id');
-                $t->integer('item_id')->unsigned()->index();
-                $t->integer('admin_id')->unsigned()->nullable();   // πωλητής
-                $t->date('sold_on')->index();
-                $t->decimal('units', 10, 2)->default(1);
-                $t->decimal('value', 12, 2)->default(0);
-                $t->integer('client_id')->unsigned()->nullable();
-                $t->string('note', 200)->nullable();
-                $t->integer('created_by')->unsigned()->nullable();
-                $t->timestamp('created_at')->nullable();
-            });
+        /* Είδος στόχου ανά προσφορά (08/12/2026): οι πωλήσεις των στόχων έρχονται ΜΟΝΟ από τις προσφορές. */
+        if ($s->hasTable('mod_cpm_offers') && !$s->hasColumn('mod_cpm_offers', 'item_id')) {
+            $s->table('mod_cpm_offers', function ($t) { $t->integer('item_id')->unsigned()->nullable(); });
         }
         if (!$s->hasTable('mod_cpm_product_targets')) {
             $s->create('mod_cpm_product_targets', function ($t) {
