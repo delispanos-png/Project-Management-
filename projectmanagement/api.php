@@ -4007,6 +4007,38 @@ function cnp_lead_write_guard($adminId, $isFull, $leadId)
     }
 }
 
+/** Ανάθεση προσφοράς (08/12/2026): πότε/από ποιον· ack_at = ο υπεύθυνος την κίνησε (φεύγει από «Θέλουν εσένα»). */
+function cnp_offer_assign_mark(int $old, int $new, int $adminId): array
+{
+    $now = date('Y-m-d H:i:s');
+    if ($new && $new !== $old) {
+        return ['assigned_at' => $now, 'assigned_by' => $adminId, 'ack_at' => $new === $adminId ? $now : null];
+    }
+    return ($new && $new === $adminId) ? ['ack_at' => $now] : [];
+}
+
+function cnp_offer_assign_notify(int $oid, int $old, int $new, int $adminId, string $title): void
+{
+    if (!$oid || !$new || $new === $old || $new === $adminId) { return; }
+    Db::pushNotification($new, 'assign', 'Σου ανατέθηκε προσφορά: ' . mb_substr($title, 0, 80)
+        . ' (από ' . Db::adminName($adminId) . ')', '/project/#/offers/' . $oid);
+}
+
+/** Ο υπεύθυνος δούλεψε την προσφορά (στάδιο, καταγραφή, κοστολόγηση) → δεν είναι πια «νέα σε σένα». */
+function cnp_offer_ack($o, int $adminId): void
+{
+    if ($o && (int) $o->assignee === $adminId && empty($o->ack_at)) {
+        Capsule::table('mod_cpm_offers')->where('id', (int) $o->id)->update(['ack_at' => date('Y-m-d H:i:s')]);
+    }
+}
+
+function cnp_admin_active_or_fail(int $id, int $old = 0): void
+{
+    if ($id && $id !== $old && !Capsule::table('tbladmins')->where('id', $id)->where('disabled', 0)->exists()) {
+        fail('Ο υπεύθυνος δεν είναι ενεργός χρήστης', 400);
+    }
+}
+
 /** Νέα προσφορά (κάθε τύπου) — μόνο όποιος έχει ρητά το clients.offers.create. */
 function cnp_offer_create_guard($adminId, $isFull)
 {
@@ -4878,7 +4910,7 @@ function cnp_action_cap($action)
         $add('clients.import', ['leads_export', 'leads_import_preview', 'leads_import_commit']);
         $add('clients.offers', ['offers', 'offer_track', 'offer_timeline', 'offer_comments',
             'pharmacy_defs', 'pharmacy_calc', 'pharmacy_doc']);
-        $add('clients.offers.edit', ['save_offer', 'move_offer', 'create_quote', 'pharmacy_save',
+        $add('clients.offers.edit', ['save_offer', 'move_offer', 'offer_assign', 'create_quote', 'pharmacy_save',
             'pharmacy_ai_draft', 'pharmacy_email', 'offer_comment_add']);
         $add('clients.offers', ['pbx_defs', 'pbx_calc', 'pbx_doc']);
         $add('clients.offers.edit', ['pbx_offer_save', 'pbx_email']);
@@ -5954,6 +5986,32 @@ case 'myday':
             'by' => $ld->assigned_by ? Db::adminName((int) $ld->assigned_by) : '', 'at' => (string) $ld->assigned_at,
             'stage' => (string) $ld->stage];
     }
+    /* ΝΕΕΣ ΠΡΟΣΦΟΡΕΣ ΣΕ ΜΕΝΑ (08/12/2026): μου ανατέθηκαν από άλλον και δεν τις έχω κινήσει ακόμη
+       (στάδιο, καταγραφή, κοστολόγηση, αποθήκευση) — ίδια λογική με τα νέα leads. */
+    $newOffers = [];
+    foreach (Capsule::table('mod_cpm_offers')->where('assignee', $adminId)->whereNotIn('stage', ['accepted', 'lost'])
+        ->whereNotNull('assigned_at')->where('assigned_at', '>=', date('Y-m-d H:i:s', strtotime('-14 days')))
+        ->where(function ($q) use ($adminId) { $q->whereNull('assigned_by')->orWhere('assigned_by', '<>', $adminId); })
+        ->whereNull('ack_at')->orderBy('assigned_at', 'desc')->limit(20)->get() as $of) {
+        $newOffers[] = ['id' => (int) $of->id, 'title' => (string) $of->title,
+            'client' => $of->clientid ? clientLabel((int) $of->clientid) : '',
+            'by' => $of->assigned_by ? Db::adminName((int) $of->assigned_by) : '', 'at' => (string) $of->assigned_at];
+    }
+    /* ΕΡΓΑΣΙΕΣ CRM ΣΕ ΜΕΝΑ: ανοιχτές που μου έβαλε άλλος, ή δικές μου που λήγουν σήμερα/έληξαν. */
+    $crmTasks = [];
+    foreach (Capsule::table('mod_cpm_lead_tasks as t')->join('mod_cpm_leads as l', 'l.id', '=', 't.lead_id')
+        ->where('t.assignee', $adminId)->where('t.done', 0)
+        ->where(function ($q) use ($adminId, $today) {
+            $q->where('t.created_by', '<>', $adminId)
+              ->orWhere(function ($y) use ($today) { $y->whereNotNull('t.due_date')->where('t.due_date', '<=', $today); });
+        })
+        ->orderByRaw('t.due_date IS NULL, t.due_date')->limit(20)
+        ->get(['t.id', 't.title', 't.kind', 't.due_date', 't.lead_id', 't.created_by', 'l.company', 'l.contact']) as $t) {
+        $crmTasks[] = ['id' => (int) $t->id, 'title' => (string) $t->title, 'kind' => (string) $t->kind,
+            'due' => $t->due_date ? (string) $t->due_date : null, 'lead' => (int) $t->lead_id,
+            'leadName' => $t->company ?: $t->contact ?: ('lead #' . $t->lead_id),
+            'by' => (int) $t->created_by !== $adminId ? Db::adminName((int) $t->created_by) : ''];
+    }
     $follows = [];
     foreach (Capsule::table('mod_cpm_leads')->where('assignee', $adminId)->whereNotIn('stage', ['won', 'lost'])
         ->whereNotNull('next_action')->where('next_action', '<=', $today)->get() as $ld) {
@@ -6480,7 +6538,7 @@ case 'myday':
         'waiting' => ['n' => count($waiting)],
     ];
 
-    out(['newLeads' => $newLeads, 'kpi' => $kpi, 'claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
+    out(['newLeads' => $newLeads, 'newOffers' => $newOffers, 'crmTasks' => $crmTasks, 'kpi' => $kpi, 'claimable' => $claimable, 'tickets' => $myTickets, 'plan' => $plan, 'balls' => $balls, 'follows' => $follows, 'coach' => $coach,
         'queue' => $queue, 'deadlines' => $dl, 'waiting' => $waiting,
         'events' => $evToday, 'timer' => $timerNow, 'doneToday' => $doneToday, 'team' => $teamNow, 'teamScope' => $teamScope,
         'supervising' => $supervising, 'taskInfo' => (object) $taskInfo,
@@ -6514,8 +6572,11 @@ case 'crm':
         $stages[] = ['key' => $k, 'title' => $m[0], 'color' => $m[1], 'closed' => (bool) $m[2], 'won' => (bool) $m[3]];
     }
     $leads = [];
+    /* Όποιος έχει ανοιχτή εργασία CRM σε ένα lead το βλέπει, αλλιώς ο σύνδεσμος της ανάθεσης δεν άνοιγε τίποτα (08/12/2026). */
+    $ltSee = $FULL ? [] : array_flip(Capsule::table('mod_cpm_lead_tasks')->where('assignee', $adminId)->where('done', 0)
+        ->pluck('lead_id')->map(function ($v) { return (int) $v; })->all());
     foreach (Db::leads() as $l) {
-        if (!$FULL && (int) $l->assignee !== $adminId && (int) $l->created_by !== $adminId) {
+        if (!$FULL && (int) $l->assignee !== $adminId && (int) $l->created_by !== $adminId && !isset($ltSee[(int) $l->id])) {
             continue;
         }
         $leads[] = ['id' => (int) $l->id, 'company' => $l->company, 'contact' => $l->contact,
@@ -12110,6 +12171,7 @@ case 'move_offer':
     }
     $stage = (string) ($in['stage'] ?? '');
     $ok = Db::moveOffer($o->id, $stage, $adminId);
+    if ($ok) { cnp_offer_ack($o, $adminId); }
     /* Χαμένη προσφορά δεν καλύπτει τίποτα: ο χρόνος που κρατούσε ξαναγίνεται
        ακάλυπτος, για να ξαναμπεί σε επόμενη πρόταση. */
     if ($ok && $stage === 'lost') {
@@ -12146,12 +12208,32 @@ case 'save_offer':
         'closed_at' => Db::offerStages()[$stage][2] ? (($oid && !empty($o->closed_at)) ? $o->closed_at : date('Y-m-d H:i:s')) : null];
     /* Η φόρμα δεν έχει πεδίο χειριστή: χωρίς αυτόν τον έλεγχο κάθε αποθήκευση έσβηνε την ανάθεση (05/11/2026). */
     if (array_key_exists('assignee', $in)) { $data['assignee'] = (int) $in['assignee'] ?: null; }
+    elseif (!$oid) { $data['assignee'] = $adminId; }   // νέα χωρίς επιλογή → υπεύθυνος ο δημιουργός
     if (!$oid) {
         $data['created_by'] = $adminId;
     }
+    /* Ανάθεση σε συνεργάτη → ειδοποίηση + «Θέλουν εσένα» στη Μέρα του (08/12/2026). */
+    $ofOld = $oid ? (int) ($o->assignee ?? 0) : 0;
+    $ofNew = array_key_exists('assignee', $data) ? (int) $data['assignee'] : $ofOld;
+    cnp_admin_active_or_fail($ofNew, $ofOld);
+    $data += cnp_offer_assign_mark($ofOld, $ofNew, $adminId);
     $savedOid = Db::saveOffer($oid, $data);
+    cnp_offer_assign_notify($savedOid, $ofOld, $ofNew, $adminId, (string) $data['title']);
     if ((int) ($in['task'] ?? 0)) { cnp_link_offer_to_task((int) $in['task'], $savedOid, $adminId); }
     out(['ok' => true, 'id' => $savedOid]);
+
+case 'offer_assign':                     // αλλαγή υπευθύνου (απλή, PharmacyOne, τηλ. κέντρο) — 08/12/2026
+    $o = Db::offer((int) ($in['offer'] ?? 0));
+    if (!$o) { fail('offer', 404); }
+    if (!$FULL && (int) $o->assignee !== $adminId && (int) $o->created_by !== $adminId) { fail('Η προσφορά ανήκει σε άλλον', 403); }
+    $oaOld = (int) $o->assignee;
+    $oaNew = (int) ($in['assignee'] ?? 0);
+    if ($oaNew === $oaOld) { out(['ok' => true]); }
+    cnp_admin_active_or_fail($oaNew, $oaOld);
+    Capsule::table('mod_cpm_offers')->where('id', (int) $o->id)
+        ->update(['assignee' => $oaNew ?: null, 'updated_at' => date('Y-m-d H:i:s')] + cnp_offer_assign_mark($oaOld, $oaNew, $adminId));
+    cnp_offer_assign_notify((int) $o->id, $oaOld, $oaNew, $adminId, (string) $o->title);
+    out(['ok' => true]);
 
 case 'offer_track':                      // αποστολή / απάντηση / επόμενο follow-up
     $o = Db::offer((int) ($in['offer'] ?? 0));
@@ -12181,6 +12263,7 @@ case 'offer_track':                      // αποστολή / απάντηση 
     if ($d) {
         $d['updated_at'] = date('Y-m-d H:i:s');
         Capsule::table('mod_cpm_offers')->where('id', $o->id)->update($d);
+        cnp_offer_ack($o, $adminId);
     }
     out(['ok' => true]);
 
@@ -12474,6 +12557,7 @@ case 'pharmacy_save':                    // δημιουργία / ενημέρ�
             fail('Η προσφορά ανήκει σε άλλον', 403);
         }
         Capsule::table('mod_cpm_offers')->where('id', $oid9)->update($row9);
+        cnp_offer_ack($ex9, $adminId);
     } else {
         $row9['stage'] = 'draft';
         $row9['assignee'] = $adminId;
@@ -12687,6 +12771,7 @@ case 'pbx_offer_save':                       // δημιουργία / ενημ�
         if (!$exP || $exP->kind !== 'pbx') { fail('offer', 404); }
         if (!$FULL && (int) $exP->assignee !== $adminId && (int) $exP->created_by !== $adminId) { fail('Η προσφορά ανήκει σε άλλον', 403); }
         Capsule::table('mod_cpm_offers')->where('id', $oidP)->update($rowP);
+        cnp_offer_ack($exP, $adminId);
     } else {
         $rowP['stage'] = 'draft'; $rowP['assignee'] = $adminId; $rowP['created_by'] = $adminId;
         $rowP['created_at'] = date('Y-m-d H:i:s');
@@ -18342,11 +18427,21 @@ case 'lead_task_save':
         'due_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $in['due'] ?? '') ? $in['due'] : null,
         'assignee' => (int) ($in['assignee'] ?? 0) ?: null];
     $tid = (int) ($in['id'] ?? 0);
+    $ltOld = $tid ? (int) Capsule::table('mod_cpm_lead_tasks')->where('id', $tid)->where('lead_id', $lid)->value('assignee') : 0;
+    $ltNew = (int) ($data['assignee'] ?? 0);
+    cnp_admin_active_or_fail($ltNew, $ltOld);
     if ($tid) {
         Capsule::table('mod_cpm_lead_tasks')->where('id', $tid)->where('lead_id', $lid)->update($data);   // μόνο εργασία ΑΥΤΟΥ του lead
     } else {
         $data['lead_id'] = $lid; $data['created_by'] = $adminId; $data['created_at'] = date('Y-m-d H:i:s');
         Capsule::table('mod_cpm_lead_tasks')->insert($data);
+    }
+    /* Εργασία CRM σε συνεργάτη → ειδοποίηση με σύνδεσμο στο lead (08/12/2026). */
+    if ($ltNew && $ltNew !== $ltOld && $ltNew !== $adminId) {
+        $ltL = Db::lead($lid);
+        Db::pushNotification($ltNew, 'assign', 'Νέα εργασία CRM για σένα: ' . mb_substr($title, 0, 70)
+            . ($ltL ? ' — ' . mb_substr((string) ($ltL->company ?: $ltL->contact), 0, 50) : '')
+            . ' (από ' . Db::adminName($adminId) . ')', '/project/#/crm/' . $lid);
     }
     out(['ok' => true]);
 
@@ -18354,7 +18449,7 @@ case 'lead_task_toggle':
     $tid = (int) ($in['id'] ?? 0);
     $t = Capsule::table('mod_cpm_lead_tasks')->where('id', $tid)->first();
     if (!$t) { fail('task'); }
-    cnp_lead_write_guard($adminId, $FULL, (int) $t->lead_id);
+    if ((int) $t->assignee !== $adminId) { cnp_lead_write_guard($adminId, $FULL, (int) $t->lead_id); }   // ο ανάδοχος της εργασίας την κλείνει (08/12/2026)
     $nd = $t->done ? 0 : 1;
     Capsule::table('mod_cpm_lead_tasks')->where('id', $tid)
         ->update(['done' => $nd, 'done_at' => $nd ? date('Y-m-d H:i:s') : null]);
