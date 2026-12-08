@@ -12849,24 +12849,49 @@ case 'contacts':
     out(['rows' => $rows]);
 
 case 'comms':
-    $recent = [];
+    /* (08/12/2026) Κάθε γραμμή λέει καθαρά ΤΙ έγινε προς τον πελάτη: είδος, ποιος, πότε, διάρκεια,
+       τελευταία σημείωση, πόσες επαφές έχουμε συνολικά μαζί του. Τα εκκρεμή follow-ups έρχονται
+       ΟΛΑ (όχι μόνο όσα χωράνε στις 60 πρόσφατες — τα παλιά χάνονταν). */
     $cmRows = Db::recentInteractions(60);
-    $cmIds = $cmRows->pluck('id')->all();
-    $cmNotes = $cmIds ? Capsule::table('mod_cpm_interaction_notes')->whereIn('interaction_id', $cmIds)
-        ->groupBy('interaction_id')->selectRaw('interaction_id, COUNT(*) n')->pluck('n', 'interaction_id')->all() : [];
-    foreach ($cmRows as $i) {
-        if (!$FULL && (int) $i->admin_id !== $adminId) {
-            continue;
+    $cmPend = Capsule::table('mod_cpm_interactions as i')->leftJoin('mod_cpm_leads as l', 'l.id', '=', 'i.lead_id')
+        ->select('i.*', 'l.company as lead_company', 'l.contact as lead_contact')
+        ->whereNotNull('i.followup_date')->where('i.followup_done', 0)->where('i.followup_date', '<=', date('Y-m-d'))
+        ->orderBy('i.followup_date')->limit(200)->get();
+    $cmAll = $cmRows->concat($cmPend);
+    $cmIds = $cmAll->pluck('id')->unique()->values()->all();
+    $cmNotes = []; $cmLast = [];
+    if ($cmIds) {
+        foreach (Capsule::table('mod_cpm_interaction_notes')->whereIn('interaction_id', $cmIds)->orderBy('id', 'desc')->get() as $n) {
+            $k = (int) $n->interaction_id;
+            $cmNotes[$k] = ($cmNotes[$k] ?? 0) + 1;
+            if (!isset($cmLast[$k])) {
+                $cmLast[$k] = ['by' => Db::adminName((int) $n->admin_id), 'at' => (string) $n->created_at, 'body' => mb_substr((string) $n->body, 0, 160)];
+            }
         }
-        $recent[] = ['id' => (int) $i->id, 'kind' => $i->kind, 'summary' => $i->summary,
+    }
+    $cmByLead = Capsule::table('mod_cpm_interactions')->whereNotNull('lead_id')->groupBy('lead_id')
+        ->selectRaw('lead_id k, COUNT(*) n')->pluck('n', 'k')->all();
+    $cmByCli = Capsule::table('mod_cpm_interactions')->whereNull('lead_id')->whereNotNull('clientid')->groupBy('clientid')
+        ->selectRaw('clientid k, COUNT(*) n')->pluck('n', 'k')->all();
+    $cmKinds = Db::interactionKinds();
+    $cmDto = function ($i) use ($cmNotes, $cmLast, $cmByLead, $cmByCli, $cmKinds) {
+        return ['id' => (int) $i->id, 'kind' => $i->kind, 'kindLbl' => $cmKinds[$i->kind][0] ?? 'Επικοινωνία',
+            'summary' => $i->summary,
             'hasDetail' => trim((string) ($i->detail ?? '')) !== '', 'notes' => (int) ($cmNotes[$i->id] ?? 0),
+            'lastNote' => $cmLast[(int) $i->id] ?? null,
             'by' => Db::adminName($i->admin_id), 'at' => $i->happened_at,
+            'minutes' => (int) ($i->minutes ?? 0), 'dir' => (string) ($i->direction ?? ''),
             'lead' => $i->lead_id ? (int) $i->lead_id : null,
             'who' => $i->lead_id ? ($i->lead_company ?: $i->lead_contact) : clientLabel($i->clientid),
+            'hist' => $i->lead_id ? (int) ($cmByLead[$i->lead_id] ?? 0) : ($i->clientid ? (int) ($cmByCli[$i->clientid] ?? 0) : 0),
             'followup' => $i->followup_date, 'followupNote' => $i->followup_note,
             'followupDone' => (bool) $i->followup_done];
-    }
-    out(['recent' => $recent]);
+    };
+    $mineOk = function ($i) use ($FULL, $adminId) { return $FULL || (int) $i->admin_id === $adminId; };
+    $recent = []; $pendingC = [];
+    foreach ($cmRows as $i) { if ($mineOk($i)) { $recent[] = $cmDto($i); } }
+    foreach ($cmPend as $i) { if ($mineOk($i)) { $pendingC[] = $cmDto($i); } }
+    out(['recent' => $recent, 'pending' => $pendingC]);
 
 /* ── Μία επικοινωνία: προβολή, διόρθωση, νήμα σημειώσεων (08/12/2026) ──
    Ορατότητα ίδια με τη λίστα «comms»: ο περιορισμένος χειριστής βλέπει μόνο τις δικές του. */

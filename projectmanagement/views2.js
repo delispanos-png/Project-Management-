@@ -1856,7 +1856,35 @@ R.comms = async function (arg) {
   cnpSkel(c, crmTabs('comms') + skel(1, 300));
   const d = await api('comms');
   const kindIco = {call: '📞', email: '✉️', meeting: '🤝', note: '📝'};
-  const pending = d.recent.filter(r => r.followup && !r.followupDone && r.followup <= today());
+  const pending = d.pending || d.recent.filter(r => r.followup && !r.followupDone && r.followup <= today());
+  /* Μία γραμμή = μία ενέργεια προς τον πελάτη, γραμμένη καθαρά (08/12/2026):
+     ΤΙ (είδος) · ΠΟΙΟΣ · ΠΟΤΕ · διάρκεια — τι ειπώθηκε — τελευταία σημείωση — τι εκκρεμεί. */
+  const daysAgo = s => Math.round((new Date(today()) - new Date(String(s).slice(0, 10))) / 86400000);
+  const fupPill = r => {
+    if (!r.followup || r.followupDone) { return ''; }
+    const n = daysAgo(r.followup);
+    const t = n > 0 ? 'εκπρόθεσμο ' + n + ' ημ.' : (n === 0 ? 'σήμερα' : 'σε ' + (-n) + ' ημ.');
+    return `<span class="pill ${n >= 0 ? 'pill-bad' : 'pill-warn'}" title="Follow-up ${dShort(r.followup)}">${I.bell} ${t} · ${dShort(r.followup)}</span>`;
+  };
+  const coRow = (r, pend) => `<div class="trow co-row" data-comm="${r.id}" style="cursor:pointer;align-items:flex-start" title="Άνοιξε την επικοινωνία">
+      <span style="font-size:18px;line-height:1.2">${kindIco[r.kind] || '📝'}</span>
+      <div style="flex:1;min-width:0">
+        <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+          <b style="color:var(--ink)">${r.who ? esc(r.who) : '<span class="mut">χωρίς πελάτη</span>'}</b>
+          ${r.hist > 1 ? `<span class="mut" style="font-size:11px" title="όλες οι καταγεγραμμένες επαφές με αυτόν τον πελάτη">· ${r.hist} επαφές συνολικά</span>` : ''}</div>
+        <div style="font-size:12px;margin-top:2px;color:var(--ink2,var(--ink))">
+          <b>${esc(r.kindLbl || '')}</b>${r.dir === 'in' ? ' (εισερχόμενο)' : r.dir === 'out' ? ' (εξερχόμενο)' : ''}
+          από <b>${esc(r.by || '—')}</b> · ${tShort(r.at)}${r.minutes ? ' · ' + r.minutes + '΄' : ''}</div>
+        <div style="margin-top:3px">${esc(r.summary)}</div>
+        ${pend && r.followupNote ? `<div style="margin-top:3px;font-size:12px"><b>Επόμενο βήμα:</b> ${esc(r.followupNote)}</div>` : ''}
+        ${r.lastNote ? `<div class="mut" style="margin-top:4px;font-size:12px;border-left:3px solid var(--line);padding-left:7px">
+          💬 <b>${esc(r.lastNote.by || '')}</b> ${tShort(r.lastNote.at)}: ${esc(r.lastNote.body)}${r.notes > 1 ? ` <span>(+${r.notes - 1} ακόμη)</span>` : ''}</div>` : ''}
+        ${r.hasDetail ? '<div class="mut" style="font-size:11px;margin-top:3px">📄 έχει λεπτομέρειες</div>' : ''}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-end;flex-shrink:0">
+        ${fupPill(r)}
+        ${pend ? `<button class="btn btn-sm btn-ok" data-done="${r.id}">✓ Έγινε</button>` : ''}</div>
+    </div>`;
   c.innerHTML = crmTabs('comms') + `
   <div class="card"><div class="card-h">${I.phone} Καταγραφή επικοινωνίας</div>
     <div class="card-b" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
@@ -1873,18 +1901,9 @@ R.comms = async function (arg) {
       <button class="btn btn-p" id="coSave">Καταγραφή</button>
     </div></div>
   ${pending.length ? `<div class="card"><div class="card-h">${I.bell} Εκκρεμή follow-ups (${pending.length})</div>
-    ${pending.map(r => `<div class="trow" data-comm="${r.id}" style="cursor:pointer"><span>${kindIco[r.kind] || '📝'}</span>
-      <div style="flex:1"><b>${esc(r.who || '—')}</b> — ${esc(r.followupNote || r.summary)}</div>
-      <span class="pill pill-bad">${dShort(r.followup)}</span>
-      <button class="btn btn-sm btn-ok" data-done="${r.id}">✓ Έγινε</button></div>`).join('')}</div>` : ''}
+    ${pending.map(r => coRow(r, true)).join('')}</div>` : ''}
   <div class="card"><div class="card-h">Πρόσφατες επικοινωνίες</div>
-    ${d.recent.length ? d.recent.map(r => `<div class="trow" data-comm="${r.id}" style="cursor:pointer" title="Άνοιξε την επικοινωνία">
-      <span>${kindIco[r.kind] || '📝'}</span>
-      <div style="flex:1"><b>${esc(r.who || '—')}</b> — ${esc(r.summary)}
-        <div class="mut" style="font-size:11px">${esc(r.by)} · ${tShort(r.at)}${r.hasDetail ? ' · 📄 λεπτομέρειες' : ''}</div></div>
-      ${r.notes ? `<span class="pill" title="σημειώσεις">💬 ${r.notes}</span>` : ''}
-      ${r.followup && !r.followupDone ? `<span class="pill ${r.followup <= today() ? 'pill-bad' : 'pill-warn'}">${I.bell} ${dShort(r.followup)}</span>` : ''}
-    </div>`).join('') : '<div class="empty">Καμία επικοινωνία ακόμη</div>'}</div>`;
+    ${d.recent.length ? d.recent.map(r => coRow(r, false)).join('') : '<div class="empty">Καμία επικοινωνία ακόμη</div>'}</div>`;
   $$('[data-done]').forEach(b => b.onclick = async e => {
     e.stopPropagation();
     await api('followup_done', {id: +b.dataset.done}); toast('Ολοκληρώθηκε'); R.comms();

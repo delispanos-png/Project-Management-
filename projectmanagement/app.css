@@ -5614,3 +5614,6 @@ a.sitem:focus-visible,a.tab:focus-visible{outline:2px solid var(--brand);outline
   .cd-box .cl-row>span:nth-child(6),.cd-box .cl-row>.cl-sum{grid-column:2/-1}
   .cd-box .cl-row>span:nth-child(6):empty{display:none}
 }
+
+/* Επικοινωνίες CRM — γραμμή ενέργειας (08/12/2026): στο κινητό το follow-up/«Έγινε» πάει κάτω, όχι στήλη δεξιά. */
+@media (max-width:768px){.co-row{flex-wrap:wrap}.co-row>div:last-child{flex-direction:row!important;align-items:center!important;width:100%;padding-left:30px;flex-wrap:wrap}}
