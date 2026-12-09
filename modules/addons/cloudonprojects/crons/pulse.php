@@ -202,15 +202,25 @@ try {
         /* Η AI ρεσεψιόν δεν έχει ρολόι: της λέμε εμείς αν είμαστε ανοιχτά, σε
            έκτακτη γραμμή ή κλειστά. Ένα PATCH μόνο όταν αλλάζει η κατάσταση. */
         require_once __DIR__ . '/../lib/Pbx3cx/Blueprint.php';
-        $am = \WHMCS\Module\Addon\CloudonProjects\Pbx3cxBlueprint::syncAgentMode();
-        if ($am && $am['changed']) {
-            echo '[' . date('H:i:s') . '] AI ρεσεψιόν: κατάσταση ' . $am['mode'] . "\n";
+        /* ΞΕΧΩΡΙΣΤΟ try (09/12/2026): μετά από αναβάθμιση του 3CX το PATCH έδινε 404 και η
+           εξαίρεση έκοβε και το δίχτυ από κάτω — κανένα ticket από τη ρεσεψιόν. */
+        try {
+            $am = \WHMCS\Module\Addon\CloudonProjects\Pbx3cxBlueprint::syncAgentMode();
+            if ($am && $am['changed']) {
+                echo '[' . date('H:i:s') . '] AI ρεσεψιόν: κατάσταση ' . $am['mode'] . "\n";
+            }
+        } catch (\Throwable $e) {
+            echo '[' . date('H:i:s') . '] AI ρεσεψιόν κατάσταση ΣΦΑΛΜΑ: ' . $e->getMessage() . "\n";
         }
         /* Δίχτυ ασφαλείας: ό,τι ζήτησε ο πελάτης από τη ρεσεψιόν και δεν έγινε
            ticket, γίνεται ticket από εμάς — από το κείμενο της κλήσης. */
         require_once __DIR__ . '/../lib/Book.php';
         require_once __DIR__ . '/../lib/Pbx3cx/AiTickets.php';
-        $an = \WHMCS\Module\Addon\CloudonProjects\AiTickets::sweep();
+        try {
+            $an = \WHMCS\Module\Addon\CloudonProjects\AiTickets::sweep();
+        } catch (\Throwable $e) {
+            $an = ['created' => 0, 'errors' => [$e->getMessage()]];
+        }
         if ($an['created'] || $an['errors']) {
             echo '[' . date('H:i:s') . '] δίχτυ ρεσεψιόν: ' . $an['created'] . ' tickets'
                 . ($an['errors'] ? ' · σφάλματα: ' . implode(' | ', $an['errors']) : '') . "\n";
