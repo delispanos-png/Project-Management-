@@ -381,6 +381,22 @@ class Pbx3cxBlueprint
      * Καλείται από τον παλμό (/10΄). Αν άλλαξε η κατάσταση από την τελευταία
      * φορά, ξαναγράφει τις οδηγίες του agent. Χωρίς αλλαγή → κανένα αίτημα.
      */
+    /** Το Id του χρήστη της AI ρεσεψιόν στο 3CX — βρίσκεται από τον αριθμό (09/12/2026: μετά από
+        αναβάθμιση του 3CX το 218 έγινε 154 και κάθε PATCH έδινε 404). Το AI_ID μένει μόνο ως εφεδρεία. */
+    public static function aiId()
+    {
+        static $id = null;
+        if ($id === null) {
+            try {
+                $j = Pbx3cxClient::xapi('Users', ['$top' => 1, '$filter' => "Number eq '" . self::AI_DN . "'", '$select' => 'Id']);
+                $id = (int) ($j['value'][0]['Id'] ?? 0) ?: self::AI_ID;
+            } catch (\Throwable $e) {
+                $id = self::AI_ID;
+            }
+        }
+        return $id;
+    }
+
     public static function syncAgentMode($force = false)
     {
         if (!Pbx3cxClient::configured()) { return null; }
@@ -391,7 +407,7 @@ class Pbx3cxBlueprint
         $cur = $j['value'][0]['AgentSettings'] ?? [];
         $cur['SystemPrompt'] = self::systemPrompt($mode);
         $cur['FirstMessage'] = self::firstMessage($mode);
-        Pbx3cxClient::xwrite('PATCH', 'Users(' . self::AI_ID . ')', ['AgentSettings' => $cur]);
+        Pbx3cxClient::xwrite('PATCH', 'Users(' . self::aiId() . ')', ['AgentSettings' => $cur]);
         Pbx3cxClient::setCfg('ai_mode', $mode);
         Pbx3cxClient::log('blueprint', 'ok', 'AI ρεσεψιόν: κατάσταση → ' . self::modeLabel($mode));
         return ['mode' => $mode, 'changed' => true];
@@ -967,7 +983,7 @@ TXT;
                 $cur = $L['agent']['AgentSettings'] ?? [];
                 /* Στέλνουμε ΟΛΟ το AgentSettings: ό,τι δεν ορίζουμε μένει όπως ήταν. */
                 $as = array_merge($cur, $want['AgentSettings']);
-                Pbx3cxClient::xwrite('PATCH', 'Users(' . self::AI_ID . ')', ['DisplayName' => $want['DisplayName'], 'AgentSettings' => $as]);
+                Pbx3cxClient::xwrite('PATCH', 'Users(' . self::aiId() . ')', ['DisplayName' => $want['DisplayName'], 'AgentSettings' => $as]);
                 /* Οι οδηγίες περιέχουν την τρέχουσα κατάσταση — ο παλμός ξέρει τι στάλθηκε. */
                 Pbx3cxClient::setCfg('ai_mode', self::agentMode());
             }];
@@ -1027,7 +1043,7 @@ TXT;
                 return [$d ? 'change' : 'ok', $d ? implode(' · ', $d) : 'ενεργά'];
             },
             'apply' => function ($L) {
-                Pbx3cxClient::xwrite('PATCH', 'Users(' . self::AI_ID . ')',
+                Pbx3cxClient::xwrite('PATCH', 'Users(' . self::aiId() . ')',
                     ['RecordCalls' => true, 'RecordExternalCallsOnly' => false, 'TranscriptionMode' => 'Recordings']);
             }];
 
@@ -1110,7 +1126,7 @@ TXT;
                 $bound = array_map('strval', $as['Knowledgebase'] ?? []);
                 if (!in_array($id, $bound, true)) {
                     $as['Knowledgebase'] = [$id];
-                    Pbx3cxClient::xwrite('PATCH', 'Users(' . self::AI_ID . ')', ['AgentSettings' => $as]);
+                    Pbx3cxClient::xwrite('PATCH', 'Users(' . self::aiId() . ')', ['AgentSettings' => $as]);
                 }
             }];
 
