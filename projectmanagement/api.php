@@ -8120,10 +8120,13 @@ case 'pbx_ai_voice':                     // δοκιμή φωνής: αλλάζ�
     if (!isset(Pbx3cxBlueprint::VOICES[$aiVoice])) { fail('Άγνωστη φωνή'); }
     Pbx3cxClient::setCfg('ai_voice', $aiVoice);
     try {
-        $aiU = Pbx3cxClient::xapi('Users', ['$top' => 1, '$filter' => "Number eq '" . Pbx3cxBlueprint::AI_DN . "'", '$select' => 'Id,AgentSettings']);
-        $aiAs = $aiU['value'][0]['AgentSettings'] ?? [];
-        $aiAs['Voice'] = $aiVoice;
-        Pbx3cxClient::xwrite('PATCH', 'Users(' . Pbx3cxBlueprint::AI_ID . ')', ['AgentSettings' => $aiAs]);
+        /* Ίδια φωνή σε ρεσεψιόν (902) ΚΑΙ επανάκληση (904)· Id από τον αριθμό — το σταθερό 218 έδινε 404 μετά την αναβάθμιση του 3CX (09/12/2026). */
+        $aiU = Pbx3cxClient::xapi('Users', ['$filter' => "Number eq '" . Pbx3cxBlueprint::AI_DN . "' or Number eq '" . Pbx3cxBlueprint::CB_DN . "'", '$select' => 'Id,AgentSettings']);
+        foreach (($aiU['value'] ?? []) as $aiRow) {
+            $aiAs = $aiRow['AgentSettings'] ?? [];
+            $aiAs['Voice'] = $aiVoice;
+            Pbx3cxClient::xwrite('PATCH', 'Users(' . (int) $aiRow['Id'] . ')', ['AgentSettings' => $aiAs]);
+        }
     } catch (\Throwable $e) { fail('3CX: ' . $e->getMessage()); }
     Pbx3cxClient::log('blueprint', 'ok', 'Φωνή AI ρεσεψιόν → ' . $aiVoice . ' από ' . Db::adminName($adminId));
     out(['ok' => true, 'voice' => $aiVoice]);
