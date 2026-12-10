@@ -79,7 +79,6 @@ add_action('wp_head', function () {
 
 add_filter('gettext', function ($t, $orig, $domain) {
     if ($domain !== 'awesome-support') { return $t; }
-    if ($orig === 'Please select') { return 'Επιλέξτε…'; }
     if ($orig === 'The field %s is required.') { return 'Το πεδίο %s είναι υποχρεωτικό.'; }
     return $t;
 }, 20, 3);
