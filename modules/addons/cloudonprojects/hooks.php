@@ -17,6 +17,8 @@ if (!defined('WHMCS')) {
 
 require_once __DIR__ . '/lib/Db.php'; // do NOT require the main addon file (double-declare fatal)
 require_once __DIR__ . '/lib/Notify.php';
+require_once __DIR__ . '/lib/WpTickets.php';
+use WHMCS\Module\Addon\CloudonProjects\WpTickets;
 
 /** Guard: hooks never fatal before activation. */
 function cloudonprojects_ready()
@@ -42,6 +44,13 @@ add_hook('TicketOpen', 1, function ($vars) {
     }
     $ticketId = (int) ($vars['ticketid'] ?? 0);
     if ($ticketId <= 0 || Db::taskForTicket($ticketId)) {
+        return;
+    }
+    /* Ticket από το WordPress (10/12/2026): αν οι συνάδελφοι είχαν ήδη ανοίξει εργασία με αυτόν
+       τον αριθμό WP, δένεται ΕΚΕΙΝΗ με το ticket — όχι δεύτερη εργασία. */
+    $wpLink = WpTickets::$linkTask;
+    if ($wpLink && !empty($wpLink['task'])) {
+        Capsule::table('mod_cpm_tasks')->where('id', (int) $wpLink['task'])->whereNull('ticketid')->update(['ticketid' => $ticketId]);
         return;
     }
     $t = Capsule::table('tbltickets')->where('id', $ticketId)->first(['did', 'tid', 'title', 'userid', 'urgency', 'flag']);
@@ -324,6 +333,10 @@ add_hook('TicketStatusChange', 1, function ($vars) {
     if ($ticketId <= 0) {
         return;
     }
+    /* Ticket του WordPress: τον πελάτη τον ενημερώνει ΜΟΝΟ το WordPress (απόφαση 10/12/2026). */
+    if (WpTickets::$importing || WpTickets::isMapped($ticketId)) {
+        return;
+    }
     $tk = Capsule::table('tbltickets')->where('id', $ticketId)->first(['tid', 'title', 'userid', 'name', 'email', 'c', 'status']);
     if (!$tk) {
         return;
@@ -466,4 +479,25 @@ add_hook('TicketClose', 2, function ($vars) {
 add_hook('TicketUserReply', 3, function ($vars) {
     $st = (string) Capsule::table('tbltickets')->where('id', (int) ($vars['ticketid'] ?? 0))->value('status');
     if ($st !== '' && !in_array($st, ['Closed', 'Cancelled'], true)) { cnp_ai_ticket_close_task($vars['ticketid'] ?? 0, $st); }
+});
+
+/* ---- Tickets του WordPress (10/12/2026): ο πελάτης παίρνει email ΜΟΝΟ από το WordPress ----
+   Κάθε email προς τον πελάτη (πρότυπα «support») για δεμένο ticket κόβεται, όπως και κάθε
+   email όσο τρέχει εισαγωγή από το WP. Οι ειδοποιήσεις προς το προσωπικό δεν αγγίζονται. */
+add_hook('EmailPreSend', 1, function ($vars) {
+    try {
+        $name = (string) ($vars['messagename'] ?? '');
+        static $support = null;
+        if ($support === null) {
+            $support = array_flip(Capsule::table('tblemailtemplates')->where('type', 'support')->pluck('name')->all());
+        }
+        if (!isset($support[$name])) {
+            return [];
+        }
+        if (WpTickets::$importing || WpTickets::isMapped((int) ($vars['relid'] ?? 0))) {
+            return ['abortsend' => true];
+        }
+    } catch (\Throwable $e) {
+    }
+    return [];
 });

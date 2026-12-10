@@ -1,0 +1,352 @@
+<?php
+/**
+ * Tickets του WordPress (Awesome Support, cloudon.gr) ↔ WHMCS ↔ CloudOn Projects — 10/12/2026.
+ *
+ * ΑΠΟΦΑΣΕΙΣ ΤΟΥ ΧΡΗΣΤΗ (10/12/2026):
+ *  - Κάθε νέο ticket του WordPress ανοίγει ticket στο WHMCS: Open, ΧΩΡΙΣ ανάθεση (τον χειριστή τον βάζει
+ *    ο project manager), προτεραιότητα Medium (στο WP σχεδόν όλα είναι «Urgent»).
+ *  - Ο πελάτης παίρνει email ΜΟΝΟ από το WordPress — το WHMCS δεν στέλνει τίποτα για αυτά (EmailPreSend).
+ *  - Άγνωστος πελάτης (email όχι στο WHMCS) → ticket «επισκέπτη», τον δένει ο project manager. Ποτέ αυτόματος πελάτης.
+ *  - Ο αριθμός του WP μπαίνει στο πεδίο «Ticket — παλιά πλατφόρμα» της εργασίας (mod_cpm_tasks.ticket_ref).
+ *    Αν οι συνάδελφοι είχαν ήδη ανοίξει εργασία με αυτόν τον αριθμό, δένουμε ΕΚΕΙΝΗ (όχι διπλή).
+ *
+ * ΡΟΗ (κάθε 2΄, crons/wp_tickets.php):
+ *  WP → WHMCS: νέα tickets · απαντήσεις πελάτη (Customer-Reply) · απαντήσεις συναδέλφων γραμμένες στο WP · κλεισίματα.
+ *  WHMCS → WP: κάθε απάντηση διαχειριστή (PM, admin WHMCS, υπενθυμίσεις) → απάντηση «CloudOn Support Team» · κλείσιμο.
+ *  Βρόχος δεν γίνεται: κάθε απάντηση που πέρασε από τη μία πλευρά γράφεται στο mod_cpm_wp_replies και δεν ξαναγυρίζει.
+ *
+ * @package WHMCS\Module\Addon\CloudonProjects
+ */
+
+namespace WHMCS\Module\Addon\CloudonProjects;
+
+use WHMCS\Database\Capsule;
+
+class WpTickets
+{
+    const URL = 'https://cloudon.gr/wp-json/cloudon/v1/';
+    const ADMIN_URL = 'https://cloudon.gr/wp-admin/post.php?action=edit&post=';
+    /** Τμήμα WP → τμήμα WHMCS. */
+    const DEPTS = ['Technical Support' => 2, 'Accounting' => 3, 'Sales' => 1];
+    const PRODUCT_FIELD = 152;          // custom field «Προϊόν» του Support Department
+    const PRODUCT_FIELD_DEPT = 2;
+
+    /** Τρέχει εισαγωγή από το WP: το EmailPreSend κόβει κάθε email όσο είναι true. */
+    public static $importing = false;
+    /** Δέσιμο με υπάρχουσα εργασία — το διαβάζει το hook TicketOpen. */
+    public static $linkTask = null;
+
+    public static function install()
+    {
+        $s = Capsule::schema();
+        if (!$s->hasTable('mod_cpm_wp_tickets')) {
+            $s->create('mod_cpm_wp_tickets', function ($t) {
+                $t->unsignedInteger('wp_id')->primary();
+                $t->unsignedInteger('ticket_id')->unique();
+                $t->unsignedInteger('task_id')->nullable();
+                $t->string('email', 190)->nullable();
+                $t->boolean('closed_wp')->default(0);
+                $t->dateTime('created_at');
+            });
+        }
+        if (!$s->hasTable('mod_cpm_wp_replies')) {
+            $s->create('mod_cpm_wp_replies', function ($t) {
+                $t->increments('id');
+                $t->unsignedInteger('wp_id')->nullable()->unique();         // ID απάντησης στο WP
+                $t->unsignedInteger('reply_id')->nullable()->unique();      // tblticketreplies.id
+                $t->unsignedInteger('ticket_id')->index();
+                $t->string('dir', 4);                                       // in = WP→WHMCS, out = WHMCS→WP
+                $t->dateTime('created_at');
+            });
+        }
+    }
+
+    /* ───────────────────────── ρυθμίσεις / κλήσεις ───────────────────────── */
+
+    public static function cfg($k, $def = '')
+    {
+        $v = Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', $k)->value('value');
+        return $v === null ? $def : (string) $v;
+    }
+
+    public static function setCfg($k, $v)
+    {
+        Capsule::table('tbladdonmodules')->updateOrInsert(['module' => 'cloudonprojects', 'setting' => $k], ['value' => (string) $v]);
+    }
+
+    public static function call($path, array $body = [], $timeout = 40)
+    {
+        $secret = self::cfg('wp_bridge_secret');
+        if (strlen($secret) < 32) { throw new \RuntimeException('Λείπει το κλειδί της γέφυρας WP'); }
+        $json = json_encode($body, JSON_UNESCAPED_UNICODE);
+        $ts = time();
+        $ch = curl_init(self::URL . $path);
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => $json, CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => $timeout, CURLOPT_HTTPHEADER => ['Content-Type: application/json',
+                'X-Cloudon-Ts: ' . $ts, 'X-Cloudon-Sig: ' . hash_hmac('sha256', $ts . '.' . $json, $secret)]]);
+        $raw = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        $j = is_string($raw) ? json_decode($raw, true) : null;
+        if ($code !== 200 || !is_array($j) || empty($j['ok'])) {
+            throw new \RuntimeException('WP ' . $path . ' HTTP ' . $code . ($err ? ' ' . $err : '') . ' ' . mb_substr((string) $raw, 0, 160));
+        }
+        return $j;
+    }
+
+    public static function isMapped($ticketId)
+    {
+        return Capsule::table('mod_cpm_wp_tickets')->where('ticket_id', (int) $ticketId)->exists();
+    }
+
+    /* ───────────────────────── βοηθητικά ───────────────────────── */
+
+    /** HTML του Awesome Support → απλό κείμενο για το WHMCS. */
+    public static function text($html)
+    {
+        $h = (string) $html;
+        $h = preg_replace('~<\s*br\s*/?>~i', "\n", $h);
+        $h = preg_replace('~<\s*li[^>]*>~i', "\n- ", $h);
+        $h = preg_replace('~</\s*(p|div|li|h[1-6]|tr|ul|ol|table|blockquote)\s*>~i', "\n", $h);
+        $h = preg_replace('~<a\s[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>~is', '$2 ($1)', $h);
+        $t = html_entity_decode(strip_tags($h), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $t = preg_replace("/[ \t]+\n/", "\n", str_replace("\r", '', $t));
+        return trim(preg_replace("/\n{3,}/", "\n\n", $t));
+    }
+
+    /** Κείμενο του WHMCS → HTML για το WordPress. */
+    public static function html($text)
+    {
+        return nl2br(htmlspecialchars(trim((string) $text), ENT_QUOTES, 'UTF-8'));
+    }
+
+    /** Ποιος είναι στο WHMCS ο πελάτης με αυτό το email: [clientid, contactid] ή [0,0]. */
+    public static function client($email)
+    {
+        $e = mb_strtolower(trim((string) $email));
+        if ($e === '') { return [0, 0]; }
+        $c = Capsule::table('tblclients')->whereRaw('LOWER(email)=?', [$e])->orderBy('id')->value('id');
+        if ($c) { return [(int) $c, 0]; }
+        $u = Capsule::table('tblusers')->whereRaw('LOWER(email)=?', [$e])->value('id');
+        if ($u) {
+            $c = Capsule::table('tblusers_clients')->where('auth_user_id', (int) $u)->orderBy('owner', 'desc')->value('client_id');
+            if ($c) { return [(int) $c, 0]; }
+        }
+        $ct = Capsule::table('tblcontacts')->whereRaw('LOWER(email)=?', [$e])->orderBy('id')->first(['id', 'userid']);
+        return $ct ? [(int) $ct->userid, (int) $ct->id] : [0, 0];
+    }
+
+    private static function files(array $files)
+    {
+        $out = [];
+        foreach ($files as $f) {
+            if (!empty($f['b64'])) { $out[] = ['name' => (string) $f['name'], 'data' => (string) $f['b64']]; }
+        }
+        return $out;
+    }
+
+    private static function supportAdmin()
+    {
+        return self::cfg('ticket_alias_admin', 'support') ?: 'support';
+    }
+
+    /** Συνημμένο ticket: S3 του WHMCS (ticket_attachments), αλλιώς ο τοπικός attachmentsnew (εκεί γράφει το PM). */
+    private static function attachment($fn, $attDir)
+    {
+        try {
+            $fs = \Storage::ticketAttachments();
+            if ($fs->has($fn)) { return (string) $fs->read($fn); }
+        } catch (\Throwable $e) {
+        }
+        $path = $attDir . '/' . basename($fn);
+        return is_file($path) ? (string) file_get_contents($path) : null;
+    }
+
+    private static function lastReplyId($ticketId)
+    {
+        return (int) Capsule::table('tblticketreplies')->where('tid', (int) $ticketId)->max('id');
+    }
+
+    /* ───────────────────────── WP → WHMCS ───────────────────────── */
+
+    /** Ένα νέο ticket του WP → ticket WHMCS (+ εργασία μέσω του hook TicketOpen). Επιστρέφει ticket id. */
+    public static function import(array $w)
+    {
+        $wpId = (int) $w['id'];
+        $ex = Capsule::table('mod_cpm_wp_tickets')->where('wp_id', $wpId)->value('ticket_id');
+        if ($ex) { return (int) $ex; }
+        $a = $w['author'] ?? [];
+        [$cid, $ctid] = self::client($a['email'] ?? '');
+        $dept = self::DEPTS[$w['department'] ?? ''] ?? 2;
+        $msg = self::text($w['html'] ?? '');
+        if ($msg === '') { $msg = '(χωρίς κείμενο)'; }
+        $name = trim(($a['first'] ?? '') . ' ' . ($a['last'] ?? '')) ?: ($a['name'] ?? '') ?: ($a['email'] ?? 'Πελάτης WordPress');
+        $p = ['deptid' => $dept, 'subject' => mb_substr((string) $w['title'], 0, 250) ?: ('Ticket WordPress #' . $wpId),
+            'message' => $msg, 'priority' => 'Medium', 'markdown' => false, 'noemail' => true, 'admin' => false];
+        if ($cid) { $p['clientid'] = $cid; if ($ctid) { $p['contactid'] = $ctid; } }
+        else { $p['name'] = $name; $p['email'] = (string) ($a['email'] ?? ''); }
+        if ($dept === self::PRODUCT_FIELD_DEPT && !empty($w['product'])) {
+            $p['customfields'] = base64_encode(serialize([self::PRODUCT_FIELD => (string) $w['product']]));
+        }
+        $att = self::files($w['files'] ?? []);
+        if ($att) { $p['attachments'] = base64_encode(json_encode($att)); }
+
+        /* Εργασία που άνοιξαν ήδη οι συνάδελφοι με αυτόν τον αριθμό → δένεται αυτή (όχι διπλή). */
+        $task = Capsule::table('mod_cpm_tasks')->where('ticket_ref', (string) $wpId)->whereNull('ticketid')->orderBy('id')->value('id');
+        self::$linkTask = ['wp' => $wpId, 'task' => $task ? (int) $task : 0];
+        self::$importing = true;
+        try {
+            $r = localAPI('OpenTicket', $p);
+        } finally {
+            self::$importing = false;
+        }
+        $link = self::$linkTask;
+        self::$linkTask = null;
+        if (($r['result'] ?? '') !== 'success' || empty($r['id'])) {
+            throw new \RuntimeException('OpenTicket WP #' . $wpId . ': ' . ($r['message'] ?? 'άγνωστο σφάλμα'));
+        }
+        $tid = (int) $r['id'];
+        Capsule::table('tbltickets')->where('id', $tid)->update(['flag' => 0]);     // κανείς — τον βάζει ο project manager
+        $taskId = (int) Capsule::table('mod_cpm_tasks')->where('ticketid', $tid)->orderBy('id')->value('id');
+        if ($taskId) {
+            Capsule::table('mod_cpm_tasks')->where('id', $taskId)->update(['ticket_ref' => (string) $wpId]);
+        }
+        Capsule::table('mod_cpm_wp_tickets')->insert(['wp_id' => $wpId, 'ticket_id' => $tid, 'task_id' => $taskId ?: null,
+            'email' => mb_substr((string) ($a['email'] ?? ''), 0, 190), 'closed_wp' => 0, 'created_at' => date('Y-m-d H:i:s')]);
+        if ($taskId && class_exists(__NAMESPACE__ . '\\Db')) {
+            Db::logActivity($taskId, null, 'auto', 'Ticket WordPress #' . $wpId . ' → WHMCS #' . ($r['tid'] ?? $tid)
+                . (!empty($link['task']) ? ' (δέθηκε στην υπάρχουσα εργασία)' : ''));
+        }
+        return $tid;
+    }
+
+    /** Απάντηση γραμμένη στο WP (πελάτη ή συναδέλφου) → WHMCS. */
+    public static function importReply(array $r)
+    {
+        $wpRid = (int) $r['id'];
+        if (Capsule::table('mod_cpm_wp_replies')->where('wp_id', $wpRid)->exists()) { return 0; }
+        $tid = (int) Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $r['ticket'])->value('ticket_id');
+        if (!$tid) { return 0; }                     // ticket που δεν πέρασε (παλιό) — αγνοείται
+        $msg = self::text($r['html'] ?? '');
+        $att = self::files($r['files'] ?? []);
+        if ($msg === '' && !$att) { $msg = '(κενή απάντηση)'; }
+        $p = ['ticketid' => $tid, 'message' => $msg !== '' ? $msg : '(συνημμένο)', 'markdown' => false, 'noemail' => true];
+        if ($att) { $p['attachments'] = base64_encode(json_encode($att)); }
+        if (!empty($r['customer']) || empty($r['author']['agent'])) {
+            $t = Capsule::table('tbltickets')->where('id', $tid)->first(['userid', 'contactid', 'name', 'email']);
+            if ($t && (int) $t->userid) { $p['clientid'] = (int) $t->userid; if ((int) $t->contactid) { $p['contactid'] = (int) $t->contactid; } }
+            else { $p['name'] = $t->name ?? ''; $p['email'] = $t->email ?? ''; }
+        } else {
+            $p['adminusername'] = self::supportAdmin();
+        }
+        self::$importing = true;
+        try {
+            $res = localAPI('AddTicketReply', $p);
+        } finally {
+            self::$importing = false;
+        }
+        if (($res['result'] ?? '') !== 'success') {
+            throw new \RuntimeException('AddTicketReply WP απάντηση #' . $wpRid . ': ' . ($res['message'] ?? ''));
+        }
+        $rid = self::lastReplyId($tid);
+        Capsule::table('mod_cpm_wp_replies')->insert(['wp_id' => $wpRid, 'reply_id' => $rid ?: null, 'ticket_id' => $tid,
+            'dir' => 'in', 'created_at' => date('Y-m-d H:i:s')]);
+        return $rid;
+    }
+
+    /* ───────────────────────── WHMCS → WP ───────────────────────── */
+
+    /** Απαντήσεις διαχειριστών σε δεμένα tickets που δεν έχουν πάει ακόμη στο WP. */
+    public static function pushReplies(&$res)
+    {
+        $since = (int) self::cfg('wp_push_after_reply', '0');
+        $map = Capsule::table('mod_cpm_wp_tickets')->pluck('wp_id', 'ticket_id')->all();
+        if (!$map) { return; }
+        $rows = Capsule::table('tblticketreplies')->whereIn('tid', array_keys($map))->where('id', '>', $since)
+            ->where('admin', '<>', '')->orderBy('id')->limit(30)->get(['id', 'tid', 'message', 'attachment']);
+        $attDir = dirname(__DIR__, 4) . '/attachmentsnew';
+        foreach ($rows as $row) {
+            if (Capsule::table('mod_cpm_wp_replies')->where('reply_id', (int) $row->id)->exists()) {
+                self::setCfg('wp_push_after_reply', $row->id);
+                continue;                                    // ήρθε ΑΠΟ το WP — δεν ξαναγυρίζει
+            }
+            $files = [];
+            foreach (array_filter(explode('|', (string) $row->attachment)) as $fn) {
+                $data = self::attachment($fn, $attDir);
+                if ($data !== null && strlen($data) <= 15728640) {
+                    $files[] = ['name' => preg_replace('/^[^_]+_/', '', $fn), 'b64' => base64_encode($data)];
+                }
+            }
+            $j = self::call('reply', ['ticket' => (int) $map[$row->tid], 'html' => self::html($row->message), 'files' => $files]);
+            Capsule::table('mod_cpm_wp_replies')->insert(['wp_id' => (int) $j['reply'], 'reply_id' => (int) $row->id,
+                'ticket_id' => (int) $row->tid, 'dir' => 'out', 'created_at' => date('Y-m-d H:i:s')]);
+            self::setCfg('wp_push_after_reply', $row->id);
+            $res['out']++;
+        }
+    }
+
+    /** Κλεισμένα στο WHMCS → κλείσιμο στο WP. */
+    public static function pushCloses(&$res)
+    {
+        $rows = Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
+            ->where('w.closed_wp', 0)->where('t.status', 'Closed')->limit(30)->get(['w.wp_id', 'w.ticket_id']);
+        foreach ($rows as $r) {
+            self::call('close', ['ticket' => (int) $r->wp_id]);
+            Capsule::table('mod_cpm_wp_tickets')->where('wp_id', $r->wp_id)->update(['closed_wp' => 1]);
+            $res['closed_out']++;
+        }
+        /* Ξανάνοιξε στο WHMCS (απάντηση πελάτη κ.λπ.) → μπορεί να ξανακλείσει αργότερα. */
+        Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
+            ->where('w.closed_wp', 1)->where('t.status', '<>', 'Closed')->update(['w.closed_wp' => 0]);
+    }
+
+    /* ───────────────────────── ο κύκλος ───────────────────────── */
+
+    public static function sync()
+    {
+        $res = ['tickets' => 0, 'in' => 0, 'out' => 0, 'closed_in' => 0, 'closed_out' => 0, 'errors' => []];
+        if (self::cfg('wp_sync', 'off') !== 'on') { return $res; }
+        self::install();
+        $afterT = (int) self::cfg('wp_after_ticket', '0');
+        $afterR = (int) self::cfg('wp_after_reply', '0');
+        $closedSince = self::cfg('wp_closed_since', gmdate('Y-m-d H:i:s'));
+        if (!$afterT || !$afterR) { throw new \RuntimeException('Λείπουν οι αρχικοί δρομείς wp_after_ticket / wp_after_reply'); }
+
+        for ($round = 0; $round < 5; $round++) {
+            $j = self::call('feed', ['after_ticket' => $afterT, 'after_reply' => $afterR, 'closed_since' => $closedSince, 'limit' => 20]);
+            foreach ($j['tickets'] as $w) {
+                try { self::import($w); $res['tickets']++; }
+                catch (\Throwable $e) { $res['errors'][] = $e->getMessage(); break 2; }   // σταματά εδώ: ξανά στον επόμενο κύκλο
+                $afterT = (int) $w['id'];
+                self::setCfg('wp_after_ticket', $afterT);
+            }
+            foreach ($j['replies'] as $r) {
+                if ((int) $r['ticket'] > $afterT) { break; }    // το ticket του δεν έχει περάσει ακόμη
+                try { if (self::importReply($r)) { $res['in']++; } }
+                catch (\Throwable $e) { $res['errors'][] = $e->getMessage(); break 2; }
+                $afterR = (int) $r['id'];
+                self::setCfg('wp_after_reply', $afterR);
+            }
+            if ($round === 0) {
+                foreach ((array) $j['closed'] as $wpId) {
+                    $m = Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->first();
+                    if (!$m || $m->closed_wp) { continue; }
+                    $st = Capsule::table('tbltickets')->where('id', $m->ticket_id)->value('status');
+                    if ($st !== 'Closed') {
+                        self::$importing = true;
+                        try { localAPI('UpdateTicket', ['ticketid' => (int) $m->ticket_id, 'status' => 'Closed']); }
+                        finally { self::$importing = false; }
+                        $res['closed_in']++;
+                    }
+                    Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->update(['closed_wp' => 1]);
+                }
+                if (!empty($j['now_gmt'])) { self::setCfg('wp_closed_since', gmdate('Y-m-d H:i:s', strtotime($j['now_gmt'] . ' UTC') - 120)); }
+            }
+            if (count($j['tickets']) < 20 && count($j['replies']) < 40) { break; }
+        }
+        try { self::pushReplies($res); } catch (\Throwable $e) { $res['errors'][] = 'push: ' . $e->getMessage(); }
+        try { self::pushCloses($res); } catch (\Throwable $e) { $res['errors'][] = 'close: ' . $e->getMessage(); }
+        return $res;
+    }
+}

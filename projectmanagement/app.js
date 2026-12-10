@@ -5052,6 +5052,7 @@ async function openTask(id, entryId, opts) {
         ? `<label class="tk-tkref linked" title="Η εργασία είναι δεμένη σε ticket του WHMCS — ο αριθμός έρχεται από εκεί και δεν αλλάζει χειροκίνητα">
             ${I.ticket} <b>Ticket</b>
             <a class="tk-tkref-no" href="#/inbox/${t.ticket}" data-navclose>#${esc(tkD ? tkD.tid : t.ticket)}</a>
+            ${t.ticketRef ? `<span class="mut">·</span> <b>WordPress</b> <a class="tk-tkref-no" href="https://cloudon.gr/wp-admin/post.php?action=edit&post=${encodeURIComponent(t.ticketRef)}" target="_blank" rel="noopener" title="Το ticket στο WordPress (Awesome Support)">#${esc(t.ticketRef)}</a>` : ''}
             <span class="mut" style="margin-left:auto">από το WHMCS — αυτόματα</span></label>`
         : `<label class="tk-tkref" title="Για εργασίες που ήρθαν από την ΠΑΛΙΑ πλατφόρμα ticket. Τα ticket του WHMCS συμπληρώνονται μόνα τους.">
             ${I.ticket} <b>Ticket</b>

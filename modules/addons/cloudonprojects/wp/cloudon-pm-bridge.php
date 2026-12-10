@@ -1,0 +1,163 @@
+<?php
+defined('ABSPATH') || exit;
+/**
+ * Plugin Name: CloudOn PM bridge (Awesome Support ↔ WHMCS / CloudOn Projects)
+ * Description: Υπογεγραμμένα (HMAC) endpoints για τον συγχρονισμό των tickets του Awesome Support με το WHMCS. 10/12/2026.
+ *
+ * ΓΙΑΤΙ ΔΙΚΟ ΜΑΣ ΚΑΙ ΟΧΙ ΤΟ REST API ΤΟΥ AWESOME SUPPORT: εκείνο είναι κλειστό και θα
+ * άνοιγε όλα τα tickets στο διαδίκτυο με κωδικούς χρηστών. Εδώ υπάρχουν ΜΟΝΟ οι 4 κινήσεις
+ * που χρειάζεται ο συγχρονισμός, και δέχονται ΜΟΝΟ αιτήματα υπογεγραμμένα με το κοινό μυστικό
+ * (option cloudon_pm_bridge_secret ↔ WHMCS tbladdonmodules wp_bridge_secret).
+ *
+ * Κινήσεις:  POST /wp-json/cloudon/v1/feed   — νέα tickets / απαντήσεις / κλεισίματα μετά από δρομείς
+ *            POST /wp-json/cloudon/v1/reply  — απάντηση ως «CloudOn Support Team» (στέλνει το email του WP)
+ *            POST /wp-json/cloudon/v1/close  — κλείσιμο από agent (στέλνει το email κλεισίματος)
+ *            POST /wp-json/cloudon/v1/ticket — ένα ticket (για σύνδεση παλιών)
+ * Όλα POST: το nginx microcache κρατά GET για λίγα δευτερόλεπτα.
+ */
+
+if (!defined('ABSPATH')) { exit; }
+
+const CLOUDON_PM_AGENT = 1767;            // «CloudOn Support Team» — ο κοινός λογαριασμός των απαντήσεων
+const CLOUDON_PM_MAX_FILE = 15728640;     // 15MB ανά συνημμένο
+
+function cloudon_pm_auth(WP_REST_Request $r)
+{
+    $secret = (string) get_option('cloudon_pm_bridge_secret', '');
+    if (strlen($secret) < 32) { return new WP_Error('cloudon_off', 'bridge not configured', ['status' => 503]); }
+    $ts = (int) $r->get_header('x-cloudon-ts');
+    $sig = (string) $r->get_header('x-cloudon-sig');
+    if (!$ts || abs(time() - $ts) > 300) { return new WP_Error('cloudon_ts', 'stale', ['status' => 401]); }
+    $calc = hash_hmac('sha256', $ts . '.' . $r->get_body(), $secret);
+    if (!hash_equals($calc, $sig)) { return new WP_Error('cloudon_sig', 'bad signature', ['status' => 401]); }
+    return true;
+}
+
+function cloudon_pm_files($parentId)
+{
+    $out = [];
+    foreach (get_children(['post_parent' => (int) $parentId, 'post_type' => 'attachment', 'numberposts' => 20]) as $a) {
+        $path = get_attached_file($a->ID);
+        if (!$path || !is_readable($path)) { continue; }
+        $size = filesize($path);
+        $row = ['id' => $a->ID, 'name' => basename($path), 'mime' => $a->post_mime_type, 'size' => $size];
+        if ($size <= CLOUDON_PM_MAX_FILE) { $row['b64'] = base64_encode(file_get_contents($path)); }
+        $out[] = $row;
+    }
+    return $out;
+}
+
+function cloudon_pm_terms($postId, $tax)
+{
+    $t = wp_get_post_terms($postId, $tax, ['fields' => 'names']);
+    return (is_array($t) && $t) ? (string) $t[0] : '';
+}
+
+function cloudon_pm_user($uid)
+{
+    $u = get_userdata((int) $uid);
+    if (!$u) { return ['id' => (int) $uid, 'email' => '', 'first' => '', 'last' => '', 'name' => '']; }
+    return ['id' => (int) $u->ID, 'email' => (string) $u->user_email, 'first' => (string) $u->first_name,
+        'last' => (string) $u->last_name, 'name' => (string) $u->display_name,
+        'agent' => user_can($u->ID, 'edit_ticket')];
+}
+
+function cloudon_pm_ticket_row($p)
+{
+    return [
+        'id' => (int) $p->ID, 'date' => $p->post_date, 'date_gmt' => $p->post_date_gmt,
+        'title' => html_entity_decode((string) $p->post_title, ENT_QUOTES, 'UTF-8'), 'html' => (string) $p->post_content,
+        'author' => cloudon_pm_user($p->post_author),
+        'product' => cloudon_pm_terms($p->ID, 'product'), 'department' => cloudon_pm_terms($p->ID, 'department'),
+        'priority' => cloudon_pm_terms($p->ID, 'ticket_priority'), 'channel' => cloudon_pm_terms($p->ID, 'ticket_channel'),
+        'state' => (string) get_post_meta($p->ID, '_wpas_status', true), 'status' => $p->post_status,
+        'files' => cloudon_pm_files($p->ID),
+    ];
+}
+
+add_action('rest_api_init', function () {
+    $perm = 'cloudon_pm_auth';
+
+    register_rest_route('cloudon/v1', '/feed', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            global $wpdb;
+            $j = (array) $r->get_json_params();
+            $afterT = (int) ($j['after_ticket'] ?? 0);
+            $afterR = (int) ($j['after_reply'] ?? 0);
+            $closedSince = (string) ($j['closed_since'] ?? '');
+            $lim = min(50, max(1, (int) ($j['limit'] ?? 20)));
+            $tickets = [];
+            foreach ($wpdb->get_results($wpdb->prepare(
+                "SELECT * FROM {$wpdb->posts} WHERE post_type='ticket' AND ID>%d AND post_status NOT IN ('trash','auto-draft','draft') ORDER BY ID ASC LIMIT %d", $afterT, $lim)) as $p) {
+                $tickets[] = cloudon_pm_ticket_row($p);
+            }
+            $replies = [];
+            foreach ($wpdb->get_results($wpdb->prepare(
+                "SELECT r.*, t.post_author AS t_author FROM {$wpdb->posts} r JOIN {$wpdb->posts} t ON t.ID=r.post_parent
+                 WHERE r.post_type='ticket_reply' AND r.ID>%d AND r.post_status IN ('read','unread') ORDER BY r.ID ASC LIMIT %d", $afterR, $lim * 2)) as $p) {
+                $replies[] = ['id' => (int) $p->ID, 'ticket' => (int) $p->post_parent, 'date_gmt' => $p->post_date_gmt,
+                    'html' => (string) $p->post_content, 'author' => cloudon_pm_user($p->post_author),
+                    'customer' => ((int) $p->post_author === (int) $p->t_author), 'files' => cloudon_pm_files($p->ID)];
+            }
+            $closed = [];
+            if ($closedSince !== '') {
+                $closed = array_map('intval', $wpdb->get_col($wpdb->prepare(
+                    "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key='_ticket_closed_on_gmt' AND meta_value>=%s", $closedSince)));
+                $closed = array_values(array_filter($closed, function ($id) { return get_post_meta($id, '_wpas_status', true) === 'closed'; }));
+            }
+            return ['ok' => true, 'now_gmt' => current_time('mysql', true), 'tickets' => $tickets, 'replies' => $replies, 'closed' => $closed];
+        }]);
+
+    register_rest_route('cloudon/v1', '/ticket', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            $p = get_post((int) ($r->get_json_params()['id'] ?? 0));
+            if (!$p || $p->post_type !== 'ticket') { return new WP_Error('cloudon_nf', 'not found', ['status' => 404]); }
+            return ['ok' => true, 'ticket' => cloudon_pm_ticket_row($p)];
+        }]);
+
+    register_rest_route('cloudon/v1', '/reply', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            $j = (array) $r->get_json_params();
+            $tid = (int) ($j['ticket'] ?? 0);
+            $p = get_post($tid);
+            if (!$p || $p->post_type !== 'ticket') { return new WP_Error('cloudon_nf', 'not found', ['status' => 404]); }
+            $html = (string) ($j['html'] ?? '');
+            if (trim(wp_strip_all_tags($html)) === '' && empty($j['files'])) { return new WP_Error('cloudon_empty', 'empty', ['status' => 400]); }
+            wp_set_current_user(CLOUDON_PM_AGENT);
+            /* Η απάντηση ως ο κοινός agent → το Awesome Support στέλνει ΜΟΝΟ του το email «agent reply» στον πελάτη.
+               Τα αρχεία δένονται στην απάντηση αμέσως μετά, στον φάκελο του ticket (ίδιο σχήμα με το Awesome Support). */
+            $rid = wpas_add_reply(['post_content' => wp_kses_post($html), 'post_status' => 'read'], $tid, CLOUDON_PM_AGENT);
+            if (!$rid || is_wp_error($rid)) { return new WP_Error('cloudon_fail', 'reply failed', ['status' => 500]); }
+            $saved = 0;
+            if (!empty($j['files']) && is_array($j['files'])) {
+                $up = wp_upload_dir();
+                $sub = '/awesome-support/ticket_' . md5($tid . NONCE_SALT);
+                $dir = $up['basedir'] . $sub;
+                if (!is_dir($dir)) { wp_mkdir_p($dir); }
+                foreach ($j['files'] as $f) {
+                    $data = base64_decode((string) ($f['b64'] ?? ''), true);
+                    if ($data === false || strlen($data) > CLOUDON_PM_MAX_FILE) { continue; }
+                    $name = sanitize_file_name((string) ($f['name'] ?? 'file'));
+                    $name = wp_unique_filename($dir, $name);
+                    if (file_put_contents($dir . '/' . $name, $data) === false) { continue; }
+                    $type = wp_check_filetype($name);
+                    $aid = wp_insert_attachment(['post_mime_type' => $type['type'] ?: 'application/octet-stream',
+                        'post_title' => $name, 'post_status' => 'inherit', 'guid' => $up['baseurl'] . $sub . '/' . $name],
+                        $dir . '/' . $name, $rid);
+                    if ($aid && !is_wp_error($aid)) { $saved++; }
+                }
+            }
+            return ['ok' => true, 'reply' => (int) $rid, 'files' => $saved];
+        }]);
+
+    register_rest_route('cloudon/v1', '/close', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            $tid = (int) ($r->get_json_params()['ticket'] ?? 0);
+            $p = get_post($tid);
+            if (!$p || $p->post_type !== 'ticket') { return new WP_Error('cloudon_nf', 'not found', ['status' => 404]); }
+            if (get_post_meta($tid, '_wpas_status', true) === 'closed') { return ['ok' => true, 'already' => true]; }
+            wp_set_current_user(CLOUDON_PM_AGENT);
+            $ok = wpas_close_ticket($tid, CLOUDON_PM_AGENT);
+            return ['ok' => (bool) $ok];
+        }]);
+});
