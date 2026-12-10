@@ -5635,3 +5635,8 @@ a.sitem:focus-visible,a.tab:focus-visible{outline:2px solid var(--brand);outline
 .lro-r{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line,#eef1f5);font-size:13px}
 .lro-r:last-child{border-bottom:0}
 .lro-r b{text-align:right;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+
+/* Κατάσταση εργασίας μέσα στα Tickets (11/12/2026) — λίστα & κεφαλίδα, κλικ = αλλαγή επί τόπου */
+.ib-tkst{display:inline-flex;align-items:center}
+.ib-tkst .st-pill{font-size:9.5px;cursor:pointer}
+.ib-tkst-h .st-pill{font-size:12px;padding:5px 10px}
