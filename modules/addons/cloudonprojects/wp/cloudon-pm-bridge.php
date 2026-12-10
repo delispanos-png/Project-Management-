@@ -53,6 +53,50 @@ function cloudon_pm_terms($postId, $tax)
     return (is_array($t) && $t) ? (string) $t[0] : '';
 }
 
+/** id του προϊόντος στην κύρια λίστα του PM (mod_cpm_products) — term meta cloudon_pid. */
+function cloudon_pm_product_pid($postId)
+{
+    $t = wp_get_post_terms($postId, 'product', ['fields' => 'ids']);
+    return (is_array($t) && $t) ? ((int) get_term_meta((int) $t[0], 'cloudon_pid', true) ?: null) : null;
+}
+
+/* ── Προϊόν στη φόρμα νέου αιτήματος (10/12/2026, απόφαση χρήστη) ──
+   ΥΠΟΧΡΕΩΤΙΚΟ και ΠΡΩΤΟ (πριν από θέμα/περιγραφή): ο πελάτης λέει πρώτα για ποιο προϊόν και μετά τον λόγο.
+   Ο έλεγχος γίνεται και στον server από το Awesome Support (check_required_fields). */
+add_filter('wpas_add_field', function ($o) {
+    if (($o['name'] ?? '') === 'product') {
+        $o['args']['required'] = true;
+        $o['args']['order'] = -3;
+        $o['args']['desc'] = 'Επιλέξτε για ποιο προϊόν/υπηρεσία αφορά το αίτημα.';
+    }
+    return $o;
+}, 20);
+
+add_filter('gettext', function ($t, $orig, $domain) {
+    if ($domain !== 'awesome-support') { return $t; }
+    if ($orig === 'Please select') { return 'Επιλέξτε…'; }
+    if ($orig === 'The field %s is required.') { return 'Το πεδίο %s είναι υποχρεωτικό.'; }
+    return $t;
+}, 20, 3);
+
+/* Η λίστα προϊόντων ακολουθεί την κύρια λίστα του PM: όσα δεν είναι σε αυτήν κρύβονται από τη φόρμα
+   (μένουν στα παλιά αιτήματα)· σειρά = σειρά του PM. */
+add_filter('get_terms', function ($terms, $taxonomies, $args) {
+    if (is_admin() || !in_array('product', (array) $taxonomies, true) || !is_array($terms)) { return $terms; }
+    if (!empty($args['object_ids']) || (defined('REST_REQUEST') && REST_REQUEST)) { return $terms; }   // προϊόν ΥΠΑΡΧΟΝΤΟΣ αιτήματος / γέφυρα: όπως είναι
+    $out = [];
+    foreach ($terms as $t) {
+        if (!is_object($t)) { return $terms; }                       // fields=ids/names — δεν αγγίζουμε
+        if (get_term_meta($t->term_id, 'cloudon_hidden', true)) { continue; }
+        $out[] = $t;
+    }
+    usort($out, function ($a, $b) {
+        return ((int) get_term_meta($a->term_id, 'cloudon_sort', true) <=> (int) get_term_meta($b->term_id, 'cloudon_sort', true))
+            ?: strcmp($a->name, $b->name);
+    });
+    return $out;
+}, 20, 3);
+
 function cloudon_pm_user($uid)
 {
     $u = get_userdata((int) $uid);
@@ -68,7 +112,8 @@ function cloudon_pm_ticket_row($p)
         'id' => (int) $p->ID, 'date' => $p->post_date, 'date_gmt' => $p->post_date_gmt,
         'title' => html_entity_decode((string) $p->post_title, ENT_QUOTES, 'UTF-8'), 'html' => (string) $p->post_content,
         'author' => cloudon_pm_user($p->post_author),
-        'product' => cloudon_pm_terms($p->ID, 'product'), 'department' => cloudon_pm_terms($p->ID, 'department'),
+        'product' => cloudon_pm_terms($p->ID, 'product'), 'product_pid' => cloudon_pm_product_pid($p->ID),
+        'department' => cloudon_pm_terms($p->ID, 'department'),
         'priority' => cloudon_pm_terms($p->ID, 'ticket_priority'), 'channel' => cloudon_pm_terms($p->ID, 'ticket_channel'),
         'state' => (string) get_post_meta($p->ID, '_wpas_status', true), 'status' => $p->post_status,
         'files' => cloudon_pm_files($p->ID),
@@ -134,6 +179,44 @@ add_action('rest_api_init', function () {
                 $out[$id] = (!$p || $p->post_type !== 'ticket' || $p->post_status === 'trash') ? 'gone' : (string) get_post_meta($id, '_wpas_status', true);
             }
             return ['ok' => true, 'states' => (object) $out];
+        }]);
+
+    /* Κύρια λίστα προϊόντων από το PM → όροι «product» (ταύτιση με term meta cloudon_pid). */
+    register_rest_route('cloudon/v1', '/products', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            $items = (array) ($r->get_json_params()['items'] ?? []);
+            if (!$items) { return new WP_Error('cloudon_empty', 'empty list', ['status' => 400]); }
+            $byPid = [];
+            foreach (get_terms(['taxonomy' => 'product', 'hide_empty' => false]) as $t) {
+                $pid = (int) get_term_meta($t->term_id, 'cloudon_pid', true);
+                if ($pid) { $byPid[$pid] = $t; }
+            }
+            $keep = []; $made = 0; $renamed = 0;
+            foreach ($items as $it) {
+                $pid = (int) ($it['pid'] ?? 0); $name = trim((string) ($it['name'] ?? ''));
+                if (!$pid || $name === '') { continue; }
+                if (isset($byPid[$pid])) {
+                    $tid = $byPid[$pid]->term_id;
+                    if ($byPid[$pid]->name !== $name) { wp_update_term($tid, 'product', ['name' => $name]); $renamed++; }
+                } else {
+                    $ex = get_term_by('name', $name, 'product');
+                    if ($ex && !get_term_meta($ex->term_id, 'cloudon_pid', true)) { $tid = $ex->term_id; }
+                    else {
+                        $res = wp_insert_term($name, 'product');
+                        if (is_wp_error($res)) { continue; }
+                        $tid = $res['term_id']; $made++;
+                    }
+                    update_term_meta($tid, 'cloudon_pid', $pid);
+                }
+                update_term_meta($tid, 'cloudon_sort', (int) ($it['sort'] ?? 0));
+                delete_term_meta($tid, 'cloudon_hidden');
+                $keep[] = (int) $tid;
+            }
+            $hidden = 0;
+            foreach (get_terms(['taxonomy' => 'product', 'hide_empty' => false, 'fields' => 'ids']) as $tid) {
+                if (!in_array((int) $tid, $keep, true)) { update_term_meta($tid, 'cloudon_hidden', 1); $hidden++; }
+            }
+            return ['ok' => true, 'shown' => count($keep), 'created' => $made, 'renamed' => $renamed, 'hidden' => $hidden];
         }]);
 
     /* Ανοιχτά tickets (μαζική εισαγωγή όσων ήταν ανοιχτά πριν τη γέφυρα). */
