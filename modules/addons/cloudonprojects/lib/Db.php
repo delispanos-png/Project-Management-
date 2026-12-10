@@ -602,6 +602,13 @@ class Db
             Capsule::table('mod_cpm_statuses')->whereIn('title', ['Σε επόμενο update', 'Δοκιμή-Testing'])->update(['no_overrun' => 1]);
         }
 
+        /* «Περιμένει τον πελάτη» (11/12/2026): η ΜΟΝΗ στήλη όπου ένα ticket θεωρείται στα χέρια του πελάτη
+           — και μόνο τότε κλείνει αυτόματα. Κάθε άλλη ανοιχτή εργασία = το ticket είναι σε εμάς. Βλ. tkOursSql. */
+        if (!$s->hasColumn('mod_cpm_statuses', 'cust_wait')) {
+            $s->table('mod_cpm_statuses', function ($t) { $t->tinyInteger('cust_wait')->default(0); });
+            Capsule::table('mod_cpm_statuses')->where('title', 'Αναμονή από πελάτη')->update(['cust_wait' => 1]);
+        }
+
         /* Μεγάλα μηνύματα στις εργασίες (30/9/2026): TEXT = 64KB ≈ 32.000 ελληνικοί χαρακτήρες. */
         try {
             Capsule::statement('ALTER TABLE mod_cpm_checklist MODIFY title MEDIUMTEXT');
@@ -2287,6 +2294,19 @@ class Db
     {
         $ids = Capsule::table('mod_cpm_statuses')->whereIn('phase', (array) $phases)->pluck('id')->all();
         return array_map('intval', $ids) ?: [0];
+    }
+
+    /**
+     * ΣΕ ΠΟΙΟΝ ΕΙΝΑΙ ΤΟ TICKET (11/12/2026) — ΕΝΑΣ κανόνας για λίστα, καρτέλες, αριθμούς και αυτόματο κλείσιμο.
+     * Σε εμάς, αν: (α) το τελευταίο μήνυμα είναι του πελάτη, Ή (β) έχει ανοιχτή εργασία που ΔΕΝ είναι σε στήλη
+     * «περιμένει πελάτη» (cust_wait). Μια ενημέρωση προς τον πελάτη («το προωθήσαμε») δεν δίνει πια τη μπάλα σε αυτόν.
+     * @param string $t alias/όνομα του tbltickets στο query
+     */
+    public static function tkOursSql($t = 'tbltickets')
+    {
+        return "(COALESCE((SELECT r.admin FROM tblticketreplies r WHERE r.tid = $t.id ORDER BY r.id DESC LIMIT 1), '') = ''"
+            . " OR EXISTS (SELECT 1 FROM mod_cpm_tasks k JOIN mod_cpm_statuses s ON s.id = k.status_id"
+            . " WHERE k.ticketid = $t.id AND s.is_done = 0 AND s.cust_wait = 0))";
     }
 
     /** Κλειστές = ολοκληρωμένες + ακυρωμένες (ό,τι έλεγε παλιά η is_done). */

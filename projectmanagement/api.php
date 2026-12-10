@@ -5243,7 +5243,7 @@ case 'boot':
     foreach (Db::statuses() as $s) {
         $statuses[] = ['id' => (int) $s->id, 'title' => $s->title, 'color' => $s->color, 'done' => (bool) $s->is_done,
             'phase' => (string) ($s->phase ?? ''), 'cancel' => ($s->phase ?? '') === 'cancel',
-            'noOverrun' => !empty($s->no_overrun)];
+            'noOverrun' => !empty($s->no_overrun), 'custWait' => !empty($s->cust_wait)];
     }
     $types = [];
     foreach (Db::taskTypes() as $ty) {
@@ -14435,8 +14435,8 @@ case 'tickets':
     /* «Περιμένουν εμάς/πελάτη» ΠΡΙΝ το όριο (05/11/2026): πριν έπεφταν μετά το limit(100) και όποιο
        ticket ήταν πέρα από τα 100 τελευταία δεν φαινόταν ποτέ. Ίδιος κανόνας με το $waiting πιο κάτω. */
     if ($view === 'waiting' || $view === 'wclient') {
-        $tq->whereRaw("COALESCE((SELECT r.admin FROM tblticketreplies r WHERE r.tid = tbltickets.id ORDER BY r.id DESC LIMIT 1), '') "
-            . ($view === 'waiting' ? "= ''" : "<> ''"));
+        // Ένας κανόνας (Db::tkOursSql, 11/12/2026): τελευταίο μήνυμα πελάτη Ή ανοιχτή εργασία εκτός «Αναμονή από πελάτη».
+        $tq->whereRaw(($view === 'waiting' ? '' : 'NOT ') . Db::tkOursSql('tbltickets'));
     }
     if ($fArea || $fCause) {
         $tq->whereIn('tbltickets.id', function ($sub) use ($fArea, $fCause) {
@@ -14448,14 +14448,14 @@ case 'tickets':
     /* Αριθμός σε κάθε καρτέλα (10/12/2026): ίδιοι κανόνες με τις καρτέλες (agent: μόνο τα δικά του,
        εκτός από «Χωρίς ανάθεση»)· χωρίς αναζήτηση/φίλτρα — το σύνολο κάθε κατάστασης. */
     $tabCounts = (function () use ($FULL, $adminId, $TKM) {
-        $last = "COALESCE((SELECT r.admin FROM tblticketreplies r WHERE r.tid = t.id ORDER BY r.id DESC LIMIT 1), '')";
+        $ours = Db::tkOursSql('t');
         $own = $TKM ? '1' : ($FULL ? 'COALESCE(t.flag, 0) > 0' : 't.flag = ' . (int) $adminId);
         $c = Capsule::selectOne("SELECT
                 SUM($own) AS open_,
                 SUM(t.flag = ?) AS mine,
                 SUM(COALESCE(t.flag, 0) = 0 AND " . ($TKM ? '1' : '0') . ") AS unassigned,
-                SUM(($own) AND $last = '') AS waiting,
-                SUM(($own) AND $last <> '') AS wclient
+                SUM(($own) AND $ours) AS waiting,
+                SUM(($own) AND NOT $ours) AS wclient
             FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled')", [(int) $adminId]);
         $closed = Capsule::table('tbltickets')->where('status', 'Closed')
             ->when(!$TKM && !$FULL, function ($w) use ($adminId) { $w->where('flag', $adminId); })
@@ -14495,10 +14495,22 @@ case 'tickets':
         ? Capsule::table('mod_cpm_wp_tickets')->whereIn('ticket_id', $rows->pluck('id')->all())->pluck('wp_id', 'ticket_id')->all() : [];
     $prioMap = Capsule::table('mod_cpm_tasks')->whereIn('ticketid', $rows->pluck('id')->all())->orderBy('id')
         ->pluck('priority', 'ticketid')->all();
+    /* Η εργασία του ticket και η στήλη της (11/12/2026): φαίνεται και αλλάζει από τη λίστα, και λέει σε ποιον είναι. */
+    $tkTask = [];
+    foreach (Capsule::table('mod_cpm_tasks as k')->join('mod_cpm_statuses as s', 's.id', '=', 'k.status_id')
+                 ->whereIn('k.ticketid', $rows->pluck('id')->all())->orderBy('k.id')
+                 ->get(['k.id', 'k.ticketid', 'k.status_id', 's.is_done', 's.cust_wait']) as $kt) {
+        $cur = $tkTask[(int) $kt->ticketid] ?? null;
+        // Προτιμάται η ανοιχτή εργασία (αν υπάρχουν περισσότερες)
+        if (!$cur || ($cur->is_done && !$kt->is_done)) { $tkTask[(int) $kt->ticketid] = $kt; }
+    }
     foreach ($rows as $tk) {
         $lastRep = Capsule::table('tblticketreplies')->where('tid', $tk->id)->orderBy('id', 'desc')
             ->first(['admin', 'date']);
-        $waiting = (!$lastRep || $lastRep->admin === null || $lastRep->admin === '');
+        $custLast = (!$lastRep || $lastRep->admin === null || $lastRep->admin === '');
+        $kt = $tkTask[(int) $tk->id] ?? null;
+        $taskOurs = $kt && !$kt->is_done && !$kt->cust_wait;
+        $waiting = $custLast || $taskOurs;   // ίδιος κανόνας με Db::tkOursSql
         $sinceTs = strtotime((string) (($lastRep ? $lastRep->date : null) ?: $tk->date));
         $waitH = max(0, (int) floor((time() - $sinceTs) / 3600));
         if ($view === 'waiting' && !$waiting) {
@@ -14516,6 +14528,8 @@ case 'tickets':
             'last' => $tk->lastreply, 'age' => (int) floor((time() - strtotime($tk->date)) / 86400),
             'flag' => (int) $tk->flag ?: null, 'unread' => (bool) $tk->adminunread,
             'waiting' => $waiting,
+            'waitWhy' => $custLast ? 'reply' : ($taskOurs ? 'task' : ''),
+            'task' => $kt ? (int) $kt->id : null, 'taskSt' => $kt ? (int) $kt->status_id : null, 'taskDone' => $kt ? (bool) $kt->is_done : false,
             'waitOn' => $waiting ? 'us' : 'client',
             'waitH' => $waitH,
             'slaDue' => ($s && $s->sla_due && !$s->first_response_at) ? $s->sla_due : null,
@@ -14733,6 +14747,8 @@ case 'ticket':
         'cats' => cnp_ticket_cats(),
         'conv' => $conv, 'notes' => $notes,
         'task' => $task ? (int) $task->id : null,
+        'taskSt' => $task ? (int) $task->status_id : null,
+        'taskDone' => $task ? (bool) Capsule::table('mod_cpm_statuses')->where('id', $task->status_id)->value('is_done') : false,
         'statuses' => $statuses, 'statusColors' => $statusColors]);
 
 case 'ticket_reply':
@@ -16517,7 +16533,7 @@ case 'settings_get':
         $cnt = Capsule::table('mod_cpm_tasks')->where('status_id', $s->id)->count();
         $sts[] = ['id' => (int) $s->id, 'title' => $s->title, 'color' => $s->color,
             'done' => (bool) $s->is_done, 'phase' => (string) ($s->phase ?? 'wait'), 'sort' => (int) $s->sort, 'tasks' => $cnt,
-            'noOverrun' => !empty($s->no_overrun)];
+            'noOverrun' => !empty($s->no_overrun), 'custWait' => !empty($s->cust_wait)];
     }
     $phases = Db::PHASES;
     $types = [];
@@ -16693,6 +16709,7 @@ case 'status_save':
         'color' => preg_match('/^#[0-9a-fA-F]{6}$/', $in['color'] ?? '') ? $in['color'] : '#8291a9',
         'phase' => $phase, 'is_done' => in_array($phase, ['done', 'cancel'], true) ? 1 : 0];
     if (array_key_exists('noOverrun', $in)) { $data['no_overrun'] = !empty($in['noOverrun']) ? 1 : 0; }
+    if (array_key_exists('custWait', $in)) { $data['cust_wait'] = !empty($in['custWait']) ? 1 : 0; }
     if ($sid) {
         Capsule::table('mod_cpm_statuses')->where('id', $sid)->update($data);
     } else {

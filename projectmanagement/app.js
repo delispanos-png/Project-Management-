@@ -3046,7 +3046,11 @@ document.addEventListener('click', e => {
   const sts = (S.boot.statuses || []).filter(x => x.id !== cur);
   miniMenu(pill, sts.map(x => ({dot: x.color || '#8291a9', label: x.title, on: async () => {
     const r = await cnpMoveTask(id, x.id);
-    if (r && r.ok) { toast('#' + id + ' → ' + x.title); _cnpTaskPre.delete(id); cnpSilentRefresh(); }
+    if (r && r.ok) { toast('#' + id + ' → ' + x.title); _cnpTaskPre.delete(id);
+      /* Κάθε σήμα της ΙΔΙΑΣ εργασίας στην οθόνη αλλάζει αμέσως (11/12/2026: Tickets — λίστα + κεφαλίδα),
+         ακόμη κι όπου η οθόνη δεν έχει αθόρυβη ανανέωση. */
+      document.querySelectorAll('[data-stpick="' + id + '"]').forEach(el => { el.outerHTML = stPick({id, status: x.id, done: x.done}); });
+      cnpSilentRefresh(); }
     else if (r && !r.cancelled) { toast((r && r.error) || 'Η κατάσταση δεν άλλαξε', true); }
   }})));
 }, true);

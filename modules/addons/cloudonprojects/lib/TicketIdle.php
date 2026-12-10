@@ -67,6 +67,13 @@ class TicketIdle
                 $out['skipped']++;
                 continue;
             }
+            /* Ανοιχτή εργασία που ΔΕΝ είναι σε «Αναμονή από πελάτη» = δουλεύουμε εμείς, έστω κι αν
+               στείλαμε ενημέρωση. Δεν κλείνει ποτέ αυτόματα (11/12/2026 — 7 από 8 έκλεισαν λάθος στις 10/12). */
+            if (Capsule::table('mod_cpm_tasks as k')->join('mod_cpm_statuses as s', 's.id', '=', 'k.status_id')
+                    ->where('k.ticketid', $t->id)->where('s.is_done', 0)->where('s.cust_wait', 0)->exists()) {
+                $out['skipped']++;
+                continue;
+            }
             $lastOn = substr((string) $last->date, 0, 10);
             $days = (int) floor((strtotime('today') - strtotime($lastOn)) / 86400);
 
