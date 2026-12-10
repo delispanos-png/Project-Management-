@@ -5728,7 +5728,7 @@ case 'task':
             $waitH = max(0, (int) floor((time() - strtotime((string) $lastM['at'])) / 3600));
             $dept = Capsule::table('tblticketdepartments')->where('id', $tk->did)->value('name');
 
-            $ticket = ['id' => (int) $t->ticketid, 'tid' => $tk->tid, 'title' => $tk->title,
+            $ticket = ['id' => (int) $t->ticketid, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
                 'status' => $tk->status, 'urgency' => (string) $tk->urgency,
                 'client' => $tk->userid ? clientLabel((int) $tk->userid) : (string) $tk->name,
                 'clientId' => (int) $tk->userid, 'email' => (string) $tk->email,
@@ -5915,7 +5915,7 @@ case 'myday':
             ->first(['admin', 'date']);
         $onUs = (!$lr || $lr->admin === null || $lr->admin === '');
         $sinceTs = strtotime((string) (($lr ? $lr->date : null) ?: $tk->date));
-        $myTickets[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => $tk->title, 'status' => $tk->status,
+        $myTickets[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'status' => $tk->status,
             'urgency' => $tk->urgency, 'slaDue' => $due, 'over' => $due && strtotime($due) < time(),
             'waitOn' => $onUs ? 'us' : 'client',
             'waitDays' => (int) floor((time() - $sinceTs) / 86400),
@@ -14368,8 +14368,16 @@ case 'tickets':
            tblclients (05/11/2026). Υποερώτημα, όχι join: το `status`/`id` θα γινόταν αμφίσημο. Το WHMCS
            κρατά το & ως &amp; — γι' αυτό και δεύτερη μορφή του ερωτήματος στην επωνυμία. */
         $likeEnc = '%' . htmlspecialchars($q, ENT_QUOTES, 'UTF-8') . '%';
-        $tq->where(function ($w) use ($like, $likeEnc) {
-            $w->where('title', 'like', $like)->orWhere('tid', 'like', $like)->orWhere('name', 'like', $like)
+        /* Αριθμός ticket του WordPress (10/12/2026): «90777», «#90777», «WP 90777» — για συνεννόηση με τον πελάτη. */
+        $wpNum = preg_match('/^\s*(?:wp|wordpress)?\s*#?\s*(\d{3,})\s*$/iu', $q, $wpm) ? $wpm[1] : '';
+        $tq->where(function ($w) use ($like, $likeEnc, $wpNum) {
+            if ($wpNum !== '' && Capsule::schema()->hasTable('mod_cpm_wp_tickets')) {
+                $w->orWhereIn('id', function ($sub) use ($wpNum) {
+                    $sub->select('ticket_id')->from('mod_cpm_wp_tickets')->where('wp_id', 'like', $wpNum . '%');
+                });
+                $w->orWhere('tid', 'like', '%' . $wpNum . '%');
+            }
+            $w->orWhere('title', 'like', $like)->orWhere('tid', 'like', $like)->orWhere('name', 'like', $like)
                 ->orWhereIn('userid', function ($sub) use ($like, $likeEnc) {
                     $sub->select('id')->from('tblclients')->where('companyname', 'like', $like)->orWhere('companyname', 'like', $likeEnc)
                         ->orWhere('firstname', 'like', $like)->orWhere('lastname', 'like', $like)
@@ -14417,6 +14425,11 @@ case 'tickets':
        εκκρεμότητά μας — αλλά μετά από μέρες σιωπής θέλει υπενθύμιση, γι' αυτό
        φαίνεται ξεχωριστά αντί να χαθεί. */
     $list = [];
+    /* Κρισιμότητα = προτεραιότητα της εργασίας του ticket (αυτήν ορίζει ο PM, 7 επίπεδα)· χωρίς εργασία → από το urgency. */
+    $wpMap = Capsule::schema()->hasTable('mod_cpm_wp_tickets')
+        ? Capsule::table('mod_cpm_wp_tickets')->whereIn('ticket_id', $rows->pluck('id')->all())->pluck('wp_id', 'ticket_id')->all() : [];
+    $prioMap = Capsule::table('mod_cpm_tasks')->whereIn('ticketid', $rows->pluck('id')->all())->orderBy('id')
+        ->pluck('priority', 'ticketid')->all();
     foreach ($rows as $tk) {
         $lastRep = Capsule::table('tblticketreplies')->where('tid', $tk->id)->orderBy('id', 'desc')
             ->first(['admin', 'date']);
@@ -14430,9 +14443,11 @@ case 'tickets':
             continue;
         }
         $s = $slaMap[(int) $tk->id] ?? null;
-        $list[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => $tk->title,
+        $list[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'client' => $tk->userid ? clientLabel($tk->userid) : $tk->name,
-            'status' => $tk->status, 'urgency' => $tk->urgency,
+            'status' => $tk->status, 'urgency' => $tk->urgency, 'opened' => $tk->date, 'cid' => (int) $tk->userid,
+            'wp' => isset($wpMap[(int) $tk->id]) ? (int) $wpMap[(int) $tk->id] : null,
+            'prio' => isset($prioMap[(int) $tk->id]) ? (int) $prioMap[(int) $tk->id] : (['High' => 2, 'Medium' => 1, 'Low' => 0][$tk->urgency] ?? 0),
             'last' => $tk->lastreply, 'age' => (int) floor((time() - strtotime($tk->date)) / 86400),
             'flag' => (int) $tk->flag ?: null, 'unread' => (bool) $tk->adminunread,
             'waiting' => $waiting,
@@ -14628,10 +14643,12 @@ case 'ticket':
     }
 
     out(['ctx' => $ctx,
-        'ticket' => ['id' => $tid, 'tid' => $tk->tid, 'title' => $tk->title,
+        'ticket' => ['id' => $tid, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'client' => $tk->userid ? clientLabel($tk->userid) : $tk->name, 'clientId' => (int) $tk->userid ?: null,
             'email' => $tk->email, 'status' => $tk->status, 'urgency' => $tk->urgency,
-            'flag' => (int) $tk->flag ?: null, 'dept' => (int) $tk->did, 'slaDue' => $sla],
+            'flag' => (int) $tk->flag ?: null, 'dept' => (int) $tk->did, 'slaDue' => $sla,
+            'wp' => Capsule::schema()->hasTable('mod_cpm_wp_tickets')
+                ? ((int) Capsule::table('mod_cpm_wp_tickets')->where('ticket_id', $tid)->value('wp_id') ?: null) : null],
         'suggest' => $suggest, 'quota' => $tq9,
         'class' => (function () use ($tid) {
             $cl = Capsule::table('mod_cpm_ticket_class')->where('ticketid', $tid)->first();
@@ -18552,7 +18569,7 @@ case 'agenda':                          // 🗒 Ανοιχτά projects & ticket
         $waitUs = !$lastRep ? true : (trim((string) $lastRep->admin) === '');   // πελάτης απάντησε τελευταίος → περιμένει εμάς
         $cl = Capsule::table('mod_cpm_ticket_class')->where('ticketid', $tk->id)->first(['area_id', 'cause_id', 'note']);
         $cid = $tk->userid ? clientLabel($tk->userid) : ($tk->name ?: 'Guest');
-        $tickets[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => $tk->title,
+        $tickets[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'client' => $cid, 'dept' => $depN[(int) $tk->did] ?? '—', 'status' => $tk->status,
             'urgency' => $tk->urgency, 'assignee' => $tk->flag ? Db::adminName((int) $tk->flag) : null,
             'age' => (int) floor((time() - strtotime($tk->date)) / 86400),

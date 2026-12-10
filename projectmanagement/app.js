@@ -3606,7 +3606,11 @@ function cnpFbarMobile() {
     btn.type = 'button'; btn.className = 'fchip fbar-toggle'; btn.innerHTML = I.funnel + ' Φίλτρα' + (active ? ' <b>' + active + '</b>' : '');
     first.after(btn);
     rest.forEach(el => { if (el !== go2) { el.classList.add('fbar-hide'); } });
-    btn.onclick = () => { const open = bar.classList.toggle('open'); btn.classList.toggle('on', open); };
+    /* Η προβολή μένει όπως την άφησε ο χρήστης (10/12/2026): αλλαγή φίλτρου ξαναζωγραφίζει την οθόνη
+       και το πάνελ έκλεινε στη μέση της δουλειάς. Θυμάται «ανοιχτό» ανά οθόνη. */
+    const uk = 'fbar:' + (location.hash || '#/').replace(/\d+/g, '#').split('?')[0];
+    if (cnpUiGet(uk)) { bar.classList.add('open'); btn.classList.add('on'); }
+    btn.onclick = () => { const open = bar.classList.toggle('open'); btn.classList.toggle('on', open); cnpUiSet(uk, open ? 1 : null); };
   });
 }
 new MutationObserver(() => cnpFbarMobile()).observe(document.body, {childList: true, subtree: true});
