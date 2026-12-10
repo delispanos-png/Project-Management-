@@ -417,3 +417,47 @@ add_action('wp_footer', function () {
     if (!cloudon_tf_el() || !(is_singular('ticket') || ($q instanceof WP_Post && has_shortcode((string) $q->post_content, 'tickets')))) { return; }
     echo "<script>document.querySelectorAll('.wpas .wpas-btn').forEach(function(b){if(b.textContent.trim()==='Privacy'){b.textContent='Απόρρητο';}});</script>";
 }, 99);
+
+/* ───────────── Απομακρυσμένη βοήθεια (RustDesk) — 10/12/2026, απόφαση χρήστη ─────────────
+   Κάτω από όλα τα πεδία (και τα συνημμένα), πάνω από το κουμπί υποβολής. Ο σύνδεσμος δίνει το CloudOn Remote (RustDesk) ΗΔΗ ρυθμισμένο με τον
+   δικό μας server (remote.cloudon.gr + κλειδί στο όνομα αρχείου) — ο πελάτης δεν ρυθμίζει τίποτα.
+   Ο κωδικός σύνδεσης ΠΟΤΕ μέσα στο αίτημα· μόνο το ID. */
+const CLOUDON_TF_REMOTE_URL = 'https://remote.cloudon.gr/download/CloudOn-Remote.exe';
+
+add_action('wpas_submission_form_inside_before_submit', function () {
+    $el = cloudon_tf_el();
+    $ico = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+         . '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
+    echo '<div class="cl-tf-remote">'
+       . '<div class="cl-tf-remote-ico">' . $ico . '</div>'
+       . '<div class="cl-tf-remote-body">'
+       . '<b>' . esc_html($el ? 'Απομακρυσμένη βοήθεια' : 'Remote assistance') . '</b>'
+       . '<p>' . esc_html($el
+            ? 'Για να μπορεί ο τεχνικός μας να συνδεθεί στον υπολογιστή σας και να σας βοηθήσει άμεσα, προτείνουμε να κατεβάσετε και να εγκαταστήσετε το CloudOn Remote (RustDesk).'
+            : 'So that our technician can connect to your computer and help you right away, we recommend downloading and installing CloudOn Remote (RustDesk).') . '</p>'
+       . '<p class="cl-tf-remote-tip">' . esc_html($el
+            ? 'Μετά την εγκατάσταση, γράψτε στο αίτημα τον αριθμό «ID» που εμφανίζει το πρόγραμμα. Τον κωδικό θα σας τον ζητήσει ο τεχνικός τη στιγμή της σύνδεσης — μην τον γράφετε στο αίτημα.'
+            : 'After installing, write the “ID” number shown by the program in your request. The technician will ask for the password when connecting — do not write it in the request.') . '</p>'
+       . '</div>'
+       . '<a class="cl-tf-remote-btn" href="' . esc_url(CLOUDON_TF_REMOTE_URL) . '" rel="nofollow">'
+       . '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>'
+       . esc_html($el ? 'Λήψη για Windows' : 'Download for Windows') . '</a>'
+       . '</div>';
+}, 99); // μετά τα πεδία & τα συνημμένα (AS: 10), ακριβώς πάνω από την Υποβολή
+
+add_action('wp_head', function () {
+    if (!cloudon_tf_on_form_page()) { return; }
+    echo '<style id="cloudon-ticket-remote">'
+       . '.cl-tf-remote{display:grid;grid-template-columns:auto 1fr auto;gap:14px;align-items:center;margin:4px 0 24px;padding:16px 18px;border-radius:14px;'
+       . 'background:color-mix(in srgb,var(--c-brand,#2E9BFF) 6%,var(--c-surface,#fff));border:1px solid color-mix(in srgb,var(--c-brand,#2E9BFF) 25%,var(--c-line,#E2E9F3))}'
+       . '.cl-tf-remote-ico{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;color:var(--c-brand,#2E9BFF);'
+       . 'background:color-mix(in srgb,var(--c-brand,#2E9BFF) 14%,transparent)}'
+       . '.cl-tf-remote-body b{display:block;font-size:15px;color:var(--c-ink,#0B1220);margin:0 0 3px}'
+       . '.cl-tf-remote-body p{margin:0;font-size:13.5px;line-height:1.5;color:var(--c-ink-2,#4C5C78)}'
+       . '.cl-tf-remote-body p.cl-tf-remote-tip{margin-top:6px;font-size:12.5px;color:var(--c-ink-3,#5E6D86)}'
+       . '.cl-tf-remote-btn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;padding:11px 18px;border-radius:999px;font-weight:700;font-size:14px;'
+       . 'text-decoration:none!important;color:var(--c-brand,#2E9BFF)!important;background:var(--c-surface,#fff);border:1.5px solid var(--c-brand,#2E9BFF);transition:.15s}'
+       . '.cl-tf-remote-btn:hover{background:var(--c-brand,#2E9BFF);color:#fff!important}'
+       . '@media (max-width:760px){.cl-tf-remote{grid-template-columns:auto 1fr}.cl-tf-remote-btn{grid-column:1/-1;justify-content:center}}'
+       . '</style>';
+}, 99);
