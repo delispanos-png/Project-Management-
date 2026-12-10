@@ -186,35 +186,45 @@ add_action('rest_api_init', function () {
         'callback' => function (WP_REST_Request $r) {
             $items = (array) ($r->get_json_params()['items'] ?? []);
             if (!$items) { return new WP_Error('cloudon_empty', 'empty list', ['status' => 400]); }
-            $byPid = [];
+            /* Η κατηγορία ΑΚΟΛΟΥΘΕΙ το προϊόν του PM (cloudon_pid): αλλαγή ονόματος εκεί =
+               μετονομασία εδώ, άρα και στα υπάρχοντα tickets που την έχουν (απόφαση 10/12/2026).
+               Tickets ΧΩΡΙΣ προϊόν δεν αγγίζονται ποτέ. Αν δύο όροι έχουν το ίδιο pid,
+               κρατιέται αυτός με τα περισσότερα tickets. */
+            $byPid = []; $byName = [];
             foreach (get_terms(['taxonomy' => 'product', 'hide_empty' => false]) as $t) {
-                $pid = (int) get_term_meta($t->term_id, 'cloudon_pid', true);
-                if ($pid) { $byPid[$pid] = $t; }
+                $byName[mb_strtolower(trim($t->name))] = $t;
+                $tp = (int) get_term_meta($t->term_id, 'cloudon_pid', true);
+                if ($tp && (!isset($byPid[$tp]) || $t->count > $byPid[$tp]->count)) { $byPid[$tp] = $t; }
             }
-            $keep = []; $made = 0; $renamed = 0;
+            $keep = []; $made = 0; $renamed = 0; $pos = 0;
             foreach ($items as $it) {
                 $pid = (int) ($it['pid'] ?? 0); $name = trim((string) ($it['name'] ?? ''));
                 if (!$pid || $name === '') { continue; }
+                $k = mb_strtolower($name);
                 if (isset($byPid[$pid])) {
                     $tid = $byPid[$pid]->term_id;
-                    if ($byPid[$pid]->name !== $name) { wp_update_term($tid, 'product', ['name' => $name]); $renamed++; }
-                } else {
-                    $ex = get_term_by('name', $name, 'product');
-                    if ($ex && !get_term_meta($ex->term_id, 'cloudon_pid', true)) { $tid = $ex->term_id; }
-                    else {
-                        $res = wp_insert_term($name, 'product');
-                        if (is_wp_error($res)) { continue; }
-                        $tid = $res['term_id']; $made++;
+                    if ($byPid[$pid]->name !== $name) {
+                        $u = wp_update_term($tid, 'product', ['name' => $name]);
+                        if (!is_wp_error($u)) { $renamed++; }
                     }
-                    update_term_meta($tid, 'cloudon_pid', $pid);
+                } elseif (isset($byName[$k])) { $tid = $byName[$k]->term_id; }
+                else {
+                    $res = wp_insert_term($name, 'product');
+                    if (is_wp_error($res)) { continue; }
+                    $tid = $res['term_id']; $made++;
                 }
-                update_term_meta($tid, 'cloudon_sort', (int) ($it['sort'] ?? 0));
+                update_term_meta($tid, 'cloudon_pid', $pid);
+                $pos += 10;
+                update_term_meta($tid, 'cloudon_sort', $pos);
+                update_term_meta($tid, 'term_order', $pos);      // σειρά στη φόρμα του Awesome Support
                 delete_term_meta($tid, 'cloudon_hidden');
                 $keep[] = (int) $tid;
             }
             $hidden = 0;
             foreach (get_terms(['taxonomy' => 'product', 'hide_empty' => false, 'fields' => 'ids']) as $tid) {
-                if (!in_array((int) $tid, $keep, true)) { update_term_meta($tid, 'cloudon_hidden', 1); $hidden++; }
+                if (!in_array((int) $tid, $keep, true)) {
+                    update_term_meta($tid, 'cloudon_hidden', 1); delete_term_meta($tid, 'term_order'); $hidden++;
+                }
             }
             return ['ok' => true, 'shown' => count($keep), 'created' => $made, 'renamed' => $renamed, 'hidden' => $hidden];
         }]);

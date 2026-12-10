@@ -22248,9 +22248,16 @@ case 'product_save':
         'name'      => $pName,
         'color'     => preg_match('/^#[0-9a-fA-F]{6}$/', (string) ($in['color'] ?? '')) ? $in['color'] : '#0090dd',
         'parent_id' => $pPar ?: null,
-        'route_dn'  => preg_match('/^\d{2,6}$/', (string) ($in['route_dn'] ?? '')) ? $in['route_dn'] : null,
         'active'    => empty($in['active']) ? 0 : 1,
     ];
+    /* Ό,τι δεν στέλνει η οθόνη ΔΕΝ πειράζεται (πριν, κάθε αποθήκευση έσβηνε το route_dn). */
+    if (array_key_exists('route_dn', $in)) {
+        $pRow['route_dn'] = preg_match('/^\d{2,6}$/', (string) $in['route_dn']) ? $in['route_dn'] : null;
+    }
+    if (array_key_exists('wp_show', $in) && !$pPar) {
+        $pRow['wp_show'] = empty($in['wp_show']) ? 0 : 1;
+        $pRow['wp_name'] = mb_substr(trim((string) ($in['wp_name'] ?? '')), 0, 80) ?: null;
+    }
     if ($pId) {
         Capsule::table('mod_cpm_products')->where('id', $pId)->update($pRow);
     } else {
@@ -22259,6 +22266,8 @@ case 'product_save':
         $pId = (int) Capsule::table('mod_cpm_products')->insertGetId($pRow);
     }
     Catalog::mirrorToArea($pId);
+    if (array_key_exists('wp_show', $in)) { Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')
+        ->where('setting', 'wp_products_at')->update(['value' => '0']); }   // η φόρμα WP ενημερώνεται στον επόμενο κύκλο
     out(['ok' => true, 'id' => $pId]);
 
 case 'product_del':
@@ -22286,6 +22295,7 @@ case 'products_reorder':
     foreach ((array) ($in['ids'] ?? []) as $i => $pid) {
         Capsule::table('mod_cpm_products')->where('id', (int) $pid)->update(['sort' => ($i + 1) * 10]);
     }
+    Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', 'wp_products_at')->update(['value' => '0']);
     out(['ok' => true]);
 
 case 'roles':

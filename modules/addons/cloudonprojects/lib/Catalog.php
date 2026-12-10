@@ -136,6 +136,16 @@ class Catalog
             }
         }
 
+        /* ΦΟΡΜΑ TICKETS ΤΟΥ cloudon.gr (WordPress). Ο πελάτης ΔΕΝ βλέπει όλη την
+           κύρια λίστα — μόνο όσα έχουν wp_show=1, με το όνομα wp_name αν δοθεί
+           (π.χ. «Τηλεφωνικά κέντρα (3CX / Yeastar)»), με τη σειρά της λίστας. */
+        if ($s->hasTable('mod_cpm_products') && !$s->hasColumn('mod_cpm_products', 'wp_show')) {
+            $s->table('mod_cpm_products', function ($t) {
+                $t->tinyInteger('wp_show')->default(0);
+                $t->string('wp_name', 80)->nullable();
+            });
+        }
+
         /* ΥΠΟΚΑΤΗΓΟΡΙΕΣ. Ένα προϊόν δεν είναι μονοκόμματο: το PharmacyOne έχει
            συνταγογράφηση, αποθήκη, παραγγελίες — και δεν τα ξέρει ο ίδιος
            άνθρωπος. Δέντρο ΕΝΟΣ επιπέδου: προϊόν → υποκατηγορία, και τέλος.
@@ -467,7 +477,7 @@ class Catalog
     {
         $q = Capsule::table('mod_cpm_products')->orderBy('sort')->orderBy('id');
         if ($onlyActive) { $q->where('active', 1); }
-        $all = $q->get(['id', 'name', 'color', 'sort', 'active', 'parent_id', 'route_dn', 'area_id']);
+        $all = $q->get(['id', 'name', 'color', 'sort', 'active', 'parent_id', 'route_dn', 'area_id', 'wp_show', 'wp_name']);
 
         $kids = [];
         foreach ($all as $r) { if ($r->parent_id) { $kids[(int) $r->parent_id][] = $r; } }
@@ -476,7 +486,8 @@ class Catalog
             if ($r->parent_id) { continue; }
             $row = ['id' => (int) $r->id, 'name' => (string) $r->name, 'color' => (string) $r->color,
                 'full' => (string) $r->name, 'parent_id' => 0, 'active' => (int) $r->active,
-                'route_dn' => (string) $r->route_dn, 'kids' => []];
+                'route_dn' => (string) $r->route_dn, 'wp_show' => (int) $r->wp_show,
+                'wp_name' => (string) $r->wp_name, 'kids' => []];
             foreach ($kids[(int) $r->id] ?? [] as $c) {
                 $row['kids'][] = ['id' => (int) $c->id, 'name' => (string) $c->name,
                     'color' => (string) ($c->color ?: $r->color), 'full' => $r->name . ' › ' . $c->name,

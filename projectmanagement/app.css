@@ -4777,6 +4777,8 @@ html[data-theme="dark"] .qr-m.me{background:#0090dd24}
 .pr-cadd:hover{border-color:var(--brand);color:var(--brand)}
 @media (max-width:768px){
   .pr-main{flex-wrap:wrap}
+  .pr-main [data-f=name]{flex:1 1 calc(100% - 50px)!important;min-width:0}
+  .pr-main [data-f=wp_name]{flex:1 1 120px;width:auto!important}
   .pr-kid{padding-left:18px}
   .pr-cov{margin-left:0}
   .pr-cadd{max-width:none;width:100%}
