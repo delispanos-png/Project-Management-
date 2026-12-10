@@ -72,6 +72,11 @@ add_filter('wpas_add_field', function ($o) {
     return $o;
 }, 20);
 
+/* Φόρμα tickets: το AS δίνει σταθερό ύψος 34px και το θέμα padding 12px → το κείμενο κοβόταν. */
+add_action('wp_head', function () {
+    echo '<style id="cloudon-wpas-fix">.wpas .wpas-form-control:not(textarea){height:auto;min-height:48px;line-height:1.4}</style>';
+}, 99);
+
 add_filter('gettext', function ($t, $orig, $domain) {
     if ($domain !== 'awesome-support') { return $t; }
     if ($orig === 'Please select') { return 'Επιλέξτε…'; }
@@ -213,6 +218,7 @@ add_action('rest_api_init', function () {
                     if (is_wp_error($res)) { continue; }
                     $tid = $res['term_id']; $made++;
                 }
+                if (in_array((int) $tid, $keep, true)) { continue; }   // ίδιο όνομα με προηγούμενο: κρατά το πρώτο
                 update_term_meta($tid, 'cloudon_pid', $pid);
                 $pos += 10;
                 update_term_meta($tid, 'cloudon_sort', $pos);
