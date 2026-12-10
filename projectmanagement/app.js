@@ -4789,6 +4789,7 @@ async function openTask(id, entryId, opts) {
         if (a.action === 'billing') { return `💶 ${dt}`; }
         if (a.action === 'time' || a.action === 'timer') { return `⏱ ${dt}`; }
         if (a.action === 'checkin') { return `❓ ${dt}`; }
+        if (a.action === 'rating') { return `${/Θετική/.test(a.detail || '') ? '👍' : '👎'} <b>${dt}</b>`; }
         return dt || esc(a.action);
       };
       const items = [];

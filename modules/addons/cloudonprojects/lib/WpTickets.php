@@ -59,6 +59,20 @@ class WpTickets
                 $t->dateTime('created_at');
             });
         }
+        if (!$s->hasTable('mod_cpm_wp_ratings')) {                    // 👍/👎 από το email ολοκλήρωσης (10/12/2026)
+            $s->create('mod_cpm_wp_ratings', function ($t) {
+                $t->unsignedInteger('wp_id')->primary();
+                $t->unsignedInteger('ticket_id')->nullable()->index();
+                $t->unsignedInteger('task_id')->nullable()->index();
+                $t->unsignedInteger('admin_id')->nullable()->index();   // ποιος είχε την εργασία όταν βαθμολογήθηκε
+                $t->unsignedInteger('product_id')->nullable()->index();
+                $t->string('value', 4);                                  // up | down
+                $t->text('comment')->nullable();
+                $t->dateTime('rated_at');                                // GMT, από το WP
+                $t->dateTime('created_at');
+                $t->dateTime('updated_at');
+            });
+        }
         if (!$s->hasColumn('mod_cpm_wp_tickets', 'cust_state')) {
             $s->table('mod_cpm_wp_tickets', function ($t) { $t->string('cust_state', 12)->nullable(); });   // τι βλέπει ο πελάτης στο WP
         }
@@ -499,6 +513,48 @@ class WpTickets
         return $sent;
     }
 
+    /**
+     * Βαθμολογίες πελατών (WP → PM). Δρομέας wp_ratings_at (GMT του WP). Ανά αίτημα ΜΙΑ γραμμή (ο πελάτης
+     * μπορεί να αλλάξει γνώμη ή να προσθέσει σχόλιο)· κάθε αλλαγή γράφεται και στο ιστορικό της εργασίας.
+     * Ο υπεύθυνος (admin_id) κρατιέται από την ΠΡΩΤΗ βαθμολογία — αυτός είχε την εργασία όταν έκλεισε.
+     */
+    public static function pullRatings(array &$res = [])
+    {
+        $since = self::cfg('wp_ratings_at', '2000-01-01 00:00:00');
+        $j = self::call('ratings', ['since' => $since]);
+        $n = 0;
+        foreach ((array) ($j['ratings'] ?? []) as $x) {
+            $wpId = (int) $x['wp_id'];
+            $val = in_array($x['value'] ?? '', ['up', 'down'], true) ? $x['value'] : '';
+            $cmt = trim(preg_replace('/[\x{10000}-\x{10FFFF}]/u', '', (string) ($x['comment'] ?? '')));   // utf8mb3: όχι emoji
+            $at = (string) $x['at'];
+            if ($val !== '') {
+                $map = Capsule::table('mod_cpm_wp_tickets')->where('wp_id', $wpId)->first(['ticket_id', 'task_id']);
+                $task = ($map && $map->task_id) ? Capsule::table('mod_cpm_tasks')->where('id', $map->task_id)->first(['assignee', 'product_id']) : null;
+                $old = Capsule::table('mod_cpm_wp_ratings')->where('wp_id', $wpId)->first();
+                $now = date('Y-m-d H:i:s');
+                $row = ['ticket_id' => $map->ticket_id ?? null, 'task_id' => $map->task_id ?? null, 'value' => $val,
+                    'comment' => $cmt !== '' ? $cmt : null, 'rated_at' => $at, 'updated_at' => $now];
+                if ($old) {
+                    Capsule::table('mod_cpm_wp_ratings')->where('wp_id', $wpId)->update($row);
+                } else {
+                    Capsule::table('mod_cpm_wp_ratings')->insert($row + ['wp_id' => $wpId,
+                        'admin_id' => ($task && $task->assignee) ? (int) $task->assignee : null,
+                        'product_id' => ($task && $task->product_id) ? (int) $task->product_id : null, 'created_at' => $now]);
+                }
+                $changed = !$old || $old->value !== $val || (string) $old->comment !== $cmt;
+                if ($changed && $map && $map->task_id) {
+                    Db::logActivity((int) $map->task_id, null, 'rating',
+                        'Βαθμολογία πελάτη: ' . ($val === 'up' ? 'Θετική (λύθηκε)' : 'Αρνητική (δεν λύθηκε)') . ($cmt !== '' ? ' — «' . $cmt . '»' : ''));
+                }
+                $n++;
+            }
+            if ($at > $since) { $since = $at; self::setCfg('wp_ratings_at', $since); }
+        }
+        $res['ratings'] = $n;
+        return $n;
+    }
+
     public static function syncProducts($force = false)
     {
         $last = (int) self::cfg('wp_products_at', '0');
@@ -549,6 +605,7 @@ class WpTickets
         try { self::pushCloses($res); } catch (\Throwable $e) { $res['errors'][] = 'close: ' . $e->getMessage(); }
         try { self::syncProducts(); } catch (\Throwable $e) { $res['errors'][] = 'products: ' . $e->getMessage(); }
         try { self::pushLabels($res); } catch (\Throwable $e) { $res['errors'][] = 'labels: ' . $e->getMessage(); }
+        try { self::pullRatings($res); } catch (\Throwable $e) { $res['errors'][] = 'ratings: ' . $e->getMessage(); }
         return $res;
     }
 }
