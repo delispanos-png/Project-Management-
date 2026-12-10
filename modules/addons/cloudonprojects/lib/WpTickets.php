@@ -443,7 +443,7 @@ class WpTickets
         self::install();
         $afterT = (int) self::cfg('wp_after_ticket', '0');
         $afterR = (int) self::cfg('wp_after_reply', '0');
-        $closedSince = self::cfg('wp_closed_since', gmdate('Y-m-d H:i:s'));
+        $closedSince = '';                                   // δεν ζητάμε κλεισίματα από το WP
         if (!$afterT || !$afterR) { throw new \RuntimeException('Λείπουν οι αρχικοί δρομείς wp_after_ticket / wp_after_reply'); }
 
         for ($round = 0; $round < 5; $round++) {
@@ -461,21 +461,9 @@ class WpTickets
                 $afterR = (int) $r['id'];
                 self::setCfg('wp_after_reply', $afterR);
             }
-            if ($round === 0) {
-                foreach ((array) $j['closed'] as $wpId) {
-                    $m = Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->first();
-                    if (!$m || $m->closed_wp) { continue; }
-                    $st = Capsule::table('tbltickets')->where('id', $m->ticket_id)->value('status');
-                    if ($st !== 'Closed') {
-                        self::$importing = true;
-                        try { localAPI('UpdateTicket', ['ticketid' => (int) $m->ticket_id, 'status' => 'Closed']); }
-                        finally { self::$importing = false; }
-                        $res['closed_in']++;
-                    }
-                    Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->update(['closed_wp' => 1]);
-                }
-                if (!empty($j['now_gmt'])) { self::setCfg('wp_closed_since', gmdate('Y-m-d H:i:s', strtotime($j['now_gmt'] . ' UTC') - 120)); }
-            }
+            /* Κλείσιμο ΜΕΣΑ στο WordPress ΔΕΝ περνά στο WHMCS (απόφαση χρήστη 10/12/2026): το WP δίνει μόνο
+               νέα tickets και νέες απαντήσεις· κατάσταση και κανόνες (π.χ. αυτόματο κλείσιμο 5 ημερών) ορίζονται
+               στο WHMCS / project management και πηγαίνουν προς το WP. */
             if (count($j['tickets']) < 20 && count($j['replies']) < 40) { break; }
         }
         try { self::pushReplies($res); } catch (\Throwable $e) { $res['errors'][] = 'push: ' . $e->getMessage(); }
