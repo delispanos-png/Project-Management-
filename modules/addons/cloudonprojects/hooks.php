@@ -481,6 +481,20 @@ add_hook('TicketUserReply', 3, function ($vars) {
     if ($st !== '' && !in_array($st, ['Closed', 'Cancelled'], true)) { cnp_ai_ticket_close_task($vars['ticketid'] ?? 0, $st); }
 });
 
+/* ---- Tickets του WordPress: η κατάσταση του WHMCS είναι ο MASTER (10/12/2026) ----
+   Αλλαγή κατάστασης (από PM ή WHMCS) σε δεμένο ticket → αμέσως κλείσιμο/ξανάνοιγμα στο WordPress.
+   Αν το WP δεν απαντήσει, το ξαναπιάνει ο κύκλος των 2΄. Ό,τι ήρθε ΑΠΟ το WP ($importing) δεν ξαναγυρίζει. */
+foreach (['TicketStatusChange', 'TicketClose'] as $cnpWpHook) {
+    add_hook($cnpWpHook, 9, function ($vars) {
+        try {
+            $id = (int) ($vars['ticketid'] ?? 0);
+            if ($id > 0 && !WpTickets::$importing && WpTickets::isMapped($id)) { WpTickets::pushState($id); }
+        } catch (\Throwable $e) {
+            logActivity('CPM WordPress: η κατάσταση θα σταλεί στον επόμενο κύκλο (' . mb_substr($e->getMessage(), 0, 120) . ')');
+        }
+    });
+}
+
 /* ---- Tickets του WordPress (10/12/2026): ο πελάτης παίρνει email ΜΟΝΟ από το WordPress ----
    Κάθε email προς τον πελάτη (πρότυπα «support») για δεμένο ticket κόβεται, όπως και κάθε
    email όσο τρέχει εισαγωγή από το WP. Οι ειδοποιήσεις προς το προσωπικό δεν αγγίζονται. */

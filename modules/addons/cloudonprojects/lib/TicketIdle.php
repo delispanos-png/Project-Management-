@@ -58,6 +58,12 @@ class TicketIdle
 
         foreach (Capsule::table('tbltickets')->whereNotIn('status', self::SKIP_STATUS)
                      ->get(['id', 'tid', 'did', 'userid', 'name', 'email', 'title', 'message', 'date', 'status']) as $t) {
+            /* Tickets του WordPress: εξαιρούνται μέχρι να αποφασίσει ο χρήστης (10/12/2026 — έκλεισαν 8
+               παλιά ανοιχτά αμέσως μετά τη μεταφορά τους, λόγω των αρχικών ημερομηνιών). */
+            if (Capsule::table('mod_cpm_wp_tickets')->where('ticket_id', $t->id)->exists()) {
+                $out['skipped']++;
+                continue;
+            }
             $last = Capsule::table('tblticketreplies')->where('tid', $t->id)
                 ->orderBy('id', 'desc')->first(['admin', 'date']);
             // Χωρίς δική μας απάντηση, το ticket περιμένει ΕΜΑΣ — δεν το κλείνουμε.

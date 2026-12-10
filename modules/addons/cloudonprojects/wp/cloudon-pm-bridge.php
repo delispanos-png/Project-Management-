@@ -190,4 +190,16 @@ add_action('rest_api_init', function () {
             $ok = wpas_close_ticket($tid, CLOUDON_PM_AGENT);
             return ['ok' => (bool) $ok];
         }]);
+
+    /* Ξανάνοιγμα (το WHMCS είναι ο master της κατάστασης — απόφαση χρήστη 10/12/2026). */
+    register_rest_route('cloudon/v1', '/reopen', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            $tid = (int) ($r->get_json_params()['ticket'] ?? 0);
+            $p = get_post($tid);
+            if (!$p || $p->post_type !== 'ticket') { return new WP_Error('cloudon_nf', 'not found', ['status' => 404]); }
+            if (get_post_meta($tid, '_wpas_status', true) !== 'closed') { return ['ok' => true, 'already' => true]; }
+            wp_set_current_user(CLOUDON_PM_AGENT);
+            wpas_reopen_ticket($tid);
+            return ['ok' => get_post_meta($tid, '_wpas_status', true) === 'open'];
+        }]);
 });

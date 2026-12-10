@@ -358,40 +358,80 @@ class WpTickets
         }
     }
 
-    /** Κλεισμένα στο WHMCS → κλείσιμο στο WP. */
+    /**
+     * Το WHMCS είναι ο MASTER της κατάστασης για τα δεμένα tickets (απόφαση χρήστη 10/12/2026):
+     * Closed στο WHMCS → κλείνει στο WP· ξανάνοιξε στο WHMCS → ξανανοίγει στο WP.
+     * Τρέχει αμέσως από το hook αλλαγής κατάστασης και, για ασφάλεια, σε κάθε κύκλο (pushCloses).
+     * Επιστρέφει 'close' / 'reopen' / ''.
+     */
+    public static function pushState($ticketId, $timeout = 15)
+    {
+        $m = Capsule::table('mod_cpm_wp_tickets')->where('ticket_id', (int) $ticketId)->first();
+        if (!$m) { return ''; }
+        $st = (string) Capsule::table('tbltickets')->where('id', (int) $ticketId)->value('status');
+        if ($st === 'Closed' && !$m->closed_wp) {
+            self::call('close', ['ticket' => (int) $m->wp_id], $timeout);
+            Capsule::table('mod_cpm_wp_tickets')->where('wp_id', $m->wp_id)->update(['closed_wp' => 1]);
+            return 'close';
+        }
+        if ($st !== 'Closed' && $st !== '' && $m->closed_wp) {
+            self::call('reopen', ['ticket' => (int) $m->wp_id], $timeout);
+            Capsule::table('mod_cpm_wp_tickets')->where('wp_id', $m->wp_id)->update(['closed_wp' => 0]);
+            return 'reopen';
+        }
+        return '';
+    }
+
+    /** Ό,τι δεν πρόλαβε να φύγει από το hook (WP εκτός, timeout) → σε κάθε κύκλο. */
     public static function pushCloses(&$res)
     {
-        $rows = Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
-            ->where('w.closed_wp', 0)->where('t.status', 'Closed')->limit(30)->get(['w.wp_id', 'w.ticket_id']);
-        foreach ($rows as $r) {
-            self::call('close', ['ticket' => (int) $r->wp_id]);
-            Capsule::table('mod_cpm_wp_tickets')->where('wp_id', $r->wp_id)->update(['closed_wp' => 1]);
-            $res['closed_out']++;
+        $ids = Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
+            ->where(function ($q) {
+                $q->where(function ($a) { $a->where('w.closed_wp', 0)->where('t.status', 'Closed'); })
+                  ->orWhere(function ($b) { $b->where('w.closed_wp', 1)->where('t.status', '<>', 'Closed'); });
+            })->limit(30)->pluck('w.ticket_id');
+        foreach ($ids as $tid) {
+            $a = self::pushState($tid, 40);
+            if ($a === 'close') { $res['closed_out']++; }
         }
-        /* Ξανάνοιξε στο WHMCS (απάντηση πελάτη κ.λπ.) → μπορεί να ξανακλείσει αργότερα. */
-        Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
-            ->where('w.closed_wp', 1)->where('t.status', '<>', 'Closed')->update(['w.closed_wp' => 0]);
     }
 
     /**
-     * Το WordPress είναι ο MASTER της κατάστασης για τα tickets που ξεκίνησαν από εκεί (απόφαση χρήστη 10/12/2026):
-     * κλειστό στο WP + ανοιχτό στο WHMCS → κλείνει στο WHMCS (χωρίς email). Μόνο για δεμένα (mod_cpm_wp_tickets).
+     * ΕΦΑΠΑΞ εξίσωση (10/12/2026, για τα tickets που υπήρχαν ήδη): κλειστό στο WP + ανοιχτό στο WHMCS → κλείνει στο WHMCS·
+     * κλειστό στο WHMCS + ανοιχτό στο WP → κλείνει στο WP. ΔΕΝ τρέχει στον κύκλο — από εδώ και πέρα master είναι το WHMCS.
      */
-    public static function reconcile(&$res)
+    public static function reconcileOnce($go = false)
     {
+        $rep = ['whmcs_closed' => [], 'wp_closed' => [], 'errors' => []];
         $rows = Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
-            ->whereNotIn('t.status', ['Closed'])->pluck('w.ticket_id', 'w.wp_id')->all();
-        foreach (array_chunk(array_keys($rows), 400) as $chunk) {
-            $states = (array) self::call('states', ['ids' => $chunk])['states'];
-            foreach ($states as $wpId => $st) {
-                if ($st !== 'closed') { continue; }
-                self::$importing = true;
-                try { localAPI('UpdateTicket', ['ticketid' => (int) $rows[$wpId], 'status' => 'Closed']); }
-                finally { self::$importing = false; }
-                Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->update(['closed_wp' => 1]);
-                $res['closed_in']++;
+            ->get(['w.wp_id', 'w.ticket_id', 't.tid', 't.status']);
+        $byWp = [];
+        foreach ($rows as $r) { $byWp[(int) $r->wp_id] = $r; }
+        foreach (array_chunk(array_keys($byWp), 400) as $chunk) {
+            foreach ((array) self::call('states', ['ids' => $chunk])['states'] as $wpId => $wst) {
+                $r = $byWp[(int) $wpId];
+                try {
+                    if ($wst === 'closed' && $r->status !== 'Closed') {
+                        $rep['whmcs_closed'][$wpId] = $r->tid;
+                        if ($go) {
+                            self::$importing = true;
+                            try { localAPI('UpdateTicket', ['ticketid' => (int) $r->ticket_id, 'status' => 'Closed']); }
+                            finally { self::$importing = false; }
+                            Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->update(['closed_wp' => 1]);
+                        }
+                    } elseif ($wst === 'open' && $r->status === 'Closed') {
+                        $rep['wp_closed'][$wpId] = $r->tid;
+                        if ($go) {
+                            self::call('close', ['ticket' => (int) $wpId]);
+                            Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->update(['closed_wp' => 1]);
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    $rep['errors'][] = 'WP #' . $wpId . ': ' . $e->getMessage();
+                }
             }
         }
+        return $rep;
     }
 
     /* ───────────────────────── ο κύκλος ───────────────────────── */
@@ -440,7 +480,6 @@ class WpTickets
         }
         try { self::pushReplies($res); } catch (\Throwable $e) { $res['errors'][] = 'push: ' . $e->getMessage(); }
         try { self::pushCloses($res); } catch (\Throwable $e) { $res['errors'][] = 'close: ' . $e->getMessage(); }
-        try { self::reconcile($res); } catch (\Throwable $e) { $res['errors'][] = 'states: ' . $e->getMessage(); }
         return $res;
     }
 }
