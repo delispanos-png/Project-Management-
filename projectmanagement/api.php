@@ -14398,6 +14398,23 @@ case 'tickets':
             if ($fCause) { $sub->where('cause_id', $fCause); }
         });
     }
+    /* Αριθμός σε κάθε καρτέλα (10/12/2026): ίδιοι κανόνες με τις καρτέλες (agent: μόνο τα δικά του,
+       εκτός από «Χωρίς ανάθεση»)· χωρίς αναζήτηση/φίλτρα — το σύνολο κάθε κατάστασης. */
+    $tabCounts = (function () use ($FULL, $adminId) {
+        $last = "COALESCE((SELECT r.admin FROM tblticketreplies r WHERE r.tid = t.id ORDER BY r.id DESC LIMIT 1), '')";
+        $own = $FULL ? '1' : 't.flag = ' . (int) $adminId;
+        $c = Capsule::selectOne("SELECT
+                SUM($own) AS open_,
+                SUM(t.flag = ?) AS mine,
+                SUM(COALESCE(t.flag, 0) = 0) AS unassigned,
+                SUM(($own) AND $last = '') AS waiting,
+                SUM(($own) AND $last <> '') AS wclient
+            FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled')", [(int) $adminId]);
+        $closed = Capsule::table('tbltickets')->where('status', 'Closed')
+            ->when(!$FULL, function ($w) use ($adminId) { $w->where('flag', $adminId); })->count();
+        return ['open' => (int) $c->open_, 'mine' => (int) $c->mine, 'unassigned' => (int) $c->unassigned,
+            'waiting' => (int) $c->waiting, 'wclient' => (int) $c->wclient, 'closed' => (int) $closed];
+    })();
     /* 101 για να ξέρουμε αν υπάρχουν κι άλλα — η οθόνη το λέει, αντί να μοιάζει με σύνολο (05/11/2026). */
     $rows = $tq->limit(101)->get(['id', 'tid', 'did', 'userid', 'name', 'title', 'status', 'urgency',
         'date', 'lastreply', 'flag', 'adminunread', 'clientunread']);
@@ -14460,7 +14477,7 @@ case 'tickets':
     /* Τα χρώματα καταστάσεων τα χρειάζεται ΚΑΙ η λίστα (21/9/2026): χωρίς αυτά η οθόνη
        έσκαγε σε κάθε προβολή με tickets. */
     $stColL = Capsule::table('tblticketstatuses')->pluck('color', 'title')->all();
-    out(['statusColors' => $stColL, 'tickets' => $list, 'more' => $moreT, 'cats' => cnp_ticket_cats()]);
+    out(['statusColors' => $stColL, 'tickets' => $list, 'more' => $moreT, 'counts' => $tabCounts, 'cats' => cnp_ticket_cats()]);
 
 case 'ticket':
     $tid = (int) ($_GET['id'] ?? 0);
