@@ -103,6 +103,15 @@ class TicketIdle
         return ($greek >= 10) ? 'el' : 'en';
     }
 
+    /** Τα αυτόματα μηνύματα υπογράφονται από τον ΚΟΙΝΟ λογαριασμό (ticket_alias_admin, «support»), ΠΟΤΕ από
+        πρόσωπο — απόφαση χρήστη 10/12/2026: ο πελάτης δεν βλέπει «pdelis» στο αυτόματο κλείσιμο. */
+    private static function who()
+    {
+        $u = (string) Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')
+            ->where('setting', 'ticket_alias_admin')->value('value');
+        return $u !== '' ? $u : 'support';
+    }
+
     private static function act($t, $what, $closeDay)
     {
         $el = self::lang($t) === 'el';
@@ -117,7 +126,7 @@ class TicketIdle
                     . "If we do not hear back by " . $deadline . ", we will consider the matter resolved "
                     . "and the ticket will be closed.\n\nIf the issue persists, simply reply to this message.";
             localAPI('AddTicketReply', ['ticketid' => (int) $t->id, 'message' => $msg,
-                'adminusername' => 'pdelis', 'status' => $t->status], 'pdelis');
+                'adminusername' => self::who(), 'status' => $t->status], self::who());
             Capsule::table('mod_cpm_ticket_idle')->updateOrInsert(
                 ['ticket_id' => (int) $t->id],
                 ['warned_at' => date('Y-m-d H:i:s'),
@@ -138,8 +147,8 @@ class TicketIdle
                 . "If you still need assistance, just reply to this message and the ticket will reopen "
                 . "with its full history.";
         localAPI('AddTicketReply', ['ticketid' => (int) $t->id, 'message' => $msg,
-            'adminusername' => 'pdelis', 'status' => 'Closed'], 'pdelis');
-        localAPI('UpdateTicket', ['ticketid' => (int) $t->id, 'status' => 'Closed'], 'pdelis');
+            'adminusername' => self::who(), 'status' => 'Closed'], self::who());
+        localAPI('UpdateTicket', ['ticketid' => (int) $t->id, 'status' => 'Closed'], self::who());
 
         Capsule::table('mod_cpm_ticket_idle')->updateOrInsert(
             ['ticket_id' => (int) $t->id],

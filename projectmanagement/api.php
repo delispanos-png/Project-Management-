@@ -14558,6 +14558,8 @@ case 'ticket':
         }
     }
     $aliasName = '';
+    $aliasUser = (string) (Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')
+        ->where('setting', 'ticket_alias_admin')->value('value') ?: 'support');
     if ($aliasMap) {
         $au = (string) (Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')
             ->where('setting', 'ticket_alias_admin')->value('value') ?: 'support');
@@ -14565,7 +14567,9 @@ case 'ticket':
         $aliasName = $ad ? trim($ad->firstname . ' ' . $ad->lastname) : 'Support Team';
     }
     foreach (Capsule::table('tblticketreplies')->where('tid', $tid)->orderBy('id')->get() as $r) {
-        $reply = ['by' => $r->admin ?: ($r->name ?: clientLabel($r->userid)),
+        $reply = ['by' => ($r->admin !== '' && $r->admin !== null && $r->admin === $aliasUser)
+                ? 'CloudOn Support'                                      // κοινός λογαριασμός (αυτόματα & «ως Support»)
+                : ($r->admin ?: ($r->name ?: clientLabel($r->userid))),
             'admin' => $r->admin !== '' && $r->admin !== null, 'at' => $r->date, 'body' => $r->message,
             'att' => $attList($r->attachment ?? '', (int) $r->id)];
         if (isset($aliasMap[(int) $r->id])) {
