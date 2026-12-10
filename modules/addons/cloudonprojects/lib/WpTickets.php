@@ -59,6 +59,9 @@ class WpTickets
                 $t->dateTime('created_at');
             });
         }
+        if (!$s->hasColumn('mod_cpm_wp_tickets', 'cust_state')) {
+            $s->table('mod_cpm_wp_tickets', function ($t) { $t->string('cust_state', 12)->nullable(); });   // τι βλέπει ο πελάτης στο WP
+        }
     }
 
     /* ───────────────────────── ρυθμίσεις / κλήσεις ───────────────────────── */
@@ -137,12 +140,26 @@ class WpTickets
         return $ct ? [(int) $ct->userid, (int) $ct->id] : [0, 0];
     }
 
-    private static function files(array $files)
+    /**
+     * Συνημμένα WP → WHMCS. ΜΟΝΟ τύποι που δέχεται το WHMCS (TicketAllowedFileTypes): αλλιώς το AddTicket
+     * αποτυγχάνει και η γέφυρα σκαλώνει κάθε κύκλο στο ίδιο ticket. Ό,τι μένει έξω (τύπος ή >15MB)
+     * γράφεται ως σημείωση στο μήνυμα — το αρχείο υπάρχει στο WordPress.
+     */
+    private static function files(array $files, &$notes = '')
     {
-        $out = [];
-        foreach ($files as $f) {
-            if (!empty($f['b64'])) { $out[] = ['name' => (string) $f['name'], 'data' => (string) $f['b64']]; }
+        static $ok = null;
+        if ($ok === null) {
+            $ok = array_filter(array_map(function ($x) { return strtolower(ltrim(trim($x), '.')); },
+                explode(',', (string) Capsule::table('tblconfiguration')->where('setting', 'TicketAllowedFileTypes')->value('value'))));
         }
+        $out = []; $left = [];
+        foreach ($files as $f) {
+            $name = (string) ($f['name'] ?? 'file');
+            $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+            if (!empty($f['b64']) && in_array($ext, $ok, true)) { $out[] = ['name' => $name, 'data' => (string) $f['b64']]; }
+            else { $left[] = $name; }
+        }
+        $notes = $left ? "\n\n[Συνημμένα μόνο στο WordPress: " . implode(', ', $left) . ']' : '';
         return $out;
     }
 
@@ -189,8 +206,9 @@ class WpTickets
         if ($dept === self::PRODUCT_FIELD_DEPT && !empty($w['product'])) {
             $p['customfields'] = base64_encode(serialize([self::PRODUCT_FIELD => (string) $w['product']]));
         }
-        $att = self::files($w['files'] ?? []);
+        $att = self::files($w['files'] ?? [], $attNote);
         if ($att) { $p['attachments'] = base64_encode(json_encode($att)); }
+        if ($attNote) { $p['message'] .= $attNote; }
 
         /* Εργασία που άνοιξαν ήδη οι συνάδελφοι με αυτόν τον αριθμό → δένεται αυτή (όχι διπλή). */
         $task = self::findTask($wpId)['live'];
@@ -306,7 +324,8 @@ class WpTickets
         $tid = (int) Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $r['ticket'])->value('ticket_id');
         if (!$tid) { return 0; }                     // ticket που δεν πέρασε (παλιό) — αγνοείται
         $msg = self::text($r['html'] ?? '');
-        $att = self::files($r['files'] ?? []);
+        $att = self::files($r['files'] ?? [], $attNote);
+        $msg .= $attNote;
         if ($msg === '' && !$att) { $msg = '(κενή απάντηση)'; }
         $p = ['ticketid' => $tid, 'message' => $msg !== '' ? $msg : '(συνημμένο)', 'markdown' => false, 'noemail' => true];
         if ($att) { $p['attachments'] = base64_encode(json_encode($att)); }
@@ -440,6 +459,46 @@ class WpTickets
     }
 
     /** Κύρια λίστα προϊόντων του PM (κορυφαία, ενεργά) → φόρμα του WordPress. Ανά ώρα από τον κύκλο ή αμέσως (force). */
+    /**
+     * Η κατάσταση ΟΠΩΣ ΤΗ ΒΛΕΠΕΙ Ο ΠΕΛΑΤΗΣ στο WordPress (10/12/2026) — τέσσερις λέξεις αντί για 15 εσωτερικές:
+     *   received = Ελήφθη (νέο, κανείς δεν το ανέλαβε/απάντησε) · progress = Σε εξέλιξη
+     *   waiting  = Περιμένουμε εσάς (Answered — τρέχει ο κανόνας 5 ημερών) · done = Ολοκληρώθηκε
+     * Πηγή = WHMCS (master)· στέλνονται μόνο όσα άλλαξαν (cust_state).
+     */
+    public static function custState($t, $hasAdminReply)
+    {
+        $st = (string) $t->status;
+        if ($st === 'Closed') { return 'done'; }
+        if ($st === 'Answered') { return 'waiting'; }
+        if ($st === 'Open' && !(int) $t->flag && !$hasAdminReply) { return 'received'; }
+        return 'progress';
+    }
+
+    public static function pushLabels(array &$res = [])
+    {
+        $rows = Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
+            ->get(['w.wp_id', 'w.ticket_id', 'w.cust_state', 't.status', 't.flag']);
+        if (!$rows->count()) { return 0; }
+        $replied = array_flip(Capsule::table('tblticketreplies')->whereIn('tid', $rows->pluck('ticket_id')->all())
+            ->where('admin', '<>', '')->distinct()->pluck('tid')->all());
+        $items = [];
+        foreach ($rows as $r) {
+            $c = self::custState($r, isset($replied[$r->ticket_id]));
+            if ($c !== (string) $r->cust_state) { $items[(int) $r->wp_id] = $c; }
+        }
+        if (!$items) { return 0; }
+        $sent = 0;
+        foreach (array_chunk($items, 200, true) as $chunk) {
+            $j = self::call('labels', ['items' => $chunk]);
+            foreach ((array) ($j['set'] ?? []) as $wpId) {
+                Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->update(['cust_state' => $chunk[$wpId] ?? null]);
+                $sent++;
+            }
+        }
+        $res['labels'] = $sent;
+        return $sent;
+    }
+
     public static function syncProducts($force = false)
     {
         $last = (int) self::cfg('wp_products_at', '0');
@@ -489,6 +548,7 @@ class WpTickets
         try { self::pushReplies($res); } catch (\Throwable $e) { $res['errors'][] = 'push: ' . $e->getMessage(); }
         try { self::pushCloses($res); } catch (\Throwable $e) { $res['errors'][] = 'close: ' . $e->getMessage(); }
         try { self::syncProducts(); } catch (\Throwable $e) { $res['errors'][] = 'products: ' . $e->getMessage(); }
+        try { self::pushLabels($res); } catch (\Throwable $e) { $res['errors'][] = 'labels: ' . $e->getMessage(); }
         return $res;
     }
 }

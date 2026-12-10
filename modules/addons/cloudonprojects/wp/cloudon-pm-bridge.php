@@ -135,18 +135,29 @@ add_action('rest_api_init', function () {
             $afterR = (int) ($j['after_reply'] ?? 0);
             $closedSince = (string) ($j['closed_since'] ?? '');
             $lim = min(50, max(1, (int) ($j['limit'] ?? 20)));
+            /* Όριο ΟΓΚΟΥ ανά δόση (συνημμένα έως 5×10MB/αίτημα από 10/12/2026): πάνω από ~40MB base64 η δόση κόβεται·
+               τα υπόλοιπα έρχονται στον επόμενο γύρο (οι δρομείς του WHMCS προχωρούν μόνο όσο εισάγουν). Πάντα ≥1. */
+            $budget = 40 * 1048576; $used = 0;
+            $weigh = function ($files) { $n = 0; foreach ((array) $files as $f) { $n += strlen($f['b64'] ?? ''); } return $n; };
             $tickets = [];
             foreach ($wpdb->get_results($wpdb->prepare(
                 "SELECT * FROM {$wpdb->posts} WHERE post_type='ticket' AND ID>%d AND post_status NOT IN ('trash','auto-draft','draft') ORDER BY ID ASC LIMIT %d", $afterT, $lim)) as $p) {
-                $tickets[] = cloudon_pm_ticket_row($p);
+                $row = cloudon_pm_ticket_row($p);
+                $w = $weigh($row['files'] ?? []);
+                if ($tickets && $used + $w > $budget) { break; }
+                $used += $w; $tickets[] = $row;
             }
             $replies = [];
-            foreach ($wpdb->get_results($wpdb->prepare(
+            if ($used < $budget) foreach ($wpdb->get_results($wpdb->prepare(
                 "SELECT r.*, t.post_author AS t_author FROM {$wpdb->posts} r JOIN {$wpdb->posts} t ON t.ID=r.post_parent
                  WHERE r.post_type='ticket_reply' AND r.ID>%d AND r.post_status IN ('read','unread') ORDER BY r.ID ASC LIMIT %d", $afterR, $lim * 2)) as $p) {
+                $files = cloudon_pm_files($p->ID);
+                $w = $weigh($files);
+                if (($tickets || $replies) && $used + $w > $budget) { break; }
+                $used += $w;
                 $replies[] = ['id' => (int) $p->ID, 'ticket' => (int) $p->post_parent, 'date_gmt' => $p->post_date_gmt,
                     'html' => (string) $p->post_content, 'author' => cloudon_pm_user($p->post_author),
-                    'customer' => ((int) $p->post_author === (int) $p->t_author), 'files' => cloudon_pm_files($p->ID)];
+                    'customer' => ((int) $p->post_author === (int) $p->t_author), 'files' => $files];
             }
             $closed = [];
             if ($closedSince !== '') {
@@ -232,6 +243,20 @@ add_action('rest_api_init', function () {
                 }
             }
             return ['ok' => true, 'shown' => count($keep), 'created' => $made, 'renamed' => $renamed, 'hidden' => $hidden];
+        }]);
+
+    /* Κατάσταση για τον ΠΕΛΑΤΗ (received/progress/waiting/done) από το WHMCS → post meta _cloudon_state.
+       Μόνο εμφάνιση στο front-end (cloudon-ticket-form.php)· δεν αγγίζει τις καταστάσεις του Awesome Support. */
+    register_rest_route('cloudon/v1', '/labels', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            $ok = ['received', 'progress', 'waiting', 'done']; $set = [];
+            foreach ((array) ($r->get_json_params()['items'] ?? []) as $id => $st) {
+                $p = get_post((int) $id);
+                if (!$p || $p->post_type !== 'ticket' || !in_array($st, $ok, true)) { continue; }
+                update_post_meta($p->ID, '_cloudon_state', $st);
+                $set[] = (int) $p->ID;
+            }
+            return ['ok' => true, 'set' => $set];
         }]);
 
     /* Ανοιχτά tickets (μαζική εισαγωγή όσων ήταν ανοιχτά πριν τη γέφυρα). */
