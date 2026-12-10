@@ -209,6 +209,11 @@ class WpTickets
         $tid = (int) $r['id'];
         Capsule::table('tbltickets')->where('id', $tid)->update(['flag' => 0]);     // κανείς — τον βάζει ο project manager
         $taskId = (int) Capsule::table('mod_cpm_tasks')->where('ticketid', $tid)->orderBy('id')->value('id');
+        /* Προϊόν που δήλωσε ο πελάτης (υποχρεωτικό στη φόρμα από 10/12/2026) → προϊόν της εργασίας, αν δεν έχει ήδη. */
+        $pid = (int) ($w['product_pid'] ?? 0);
+        if ($taskId && $pid && Capsule::table('mod_cpm_products')->where('id', $pid)->exists()) {
+            Capsule::table('mod_cpm_tasks')->where('id', $taskId)->whereNull('product_id')->update(['product_id' => $pid]);
+        }
         if ($taskId) {      // το πεδίο γράφεται μόνο αν είναι κενό — ό,τι έγραψαν οι συνάδελφοι μένει
             Capsule::table('mod_cpm_tasks')->where('id', $taskId)->where(function ($q) { $q->whereNull('ticket_ref')->orWhere('ticket_ref', ''); })
                 ->update(['ticket_ref' => (string) $wpId]);
@@ -434,6 +439,19 @@ class WpTickets
         return $rep;
     }
 
+    /** Κύρια λίστα προϊόντων του PM (κορυφαία, ενεργά) → φόρμα του WordPress. Ανά ώρα από τον κύκλο ή αμέσως (force). */
+    public static function syncProducts($force = false)
+    {
+        $last = (int) self::cfg('wp_products_at', '0');
+        if (!$force && time() - $last < 3600) { return null; }
+        $items = Capsule::table('mod_cpm_products')->where('active', 1)->whereNull('parent_id')->orderBy('sort')->orderBy('id')
+            ->get(['id', 'name', 'sort'])->map(function ($r) { return ['pid' => (int) $r->id, 'name' => (string) $r->name, 'sort' => (int) $r->sort]; })->all();
+        if (!$items) { return null; }
+        $j = self::call('products', ['items' => $items]);
+        self::setCfg('wp_products_at', time());
+        return $j;
+    }
+
     /* ───────────────────────── ο κύκλος ───────────────────────── */
 
     public static function sync()
@@ -468,6 +486,7 @@ class WpTickets
         }
         try { self::pushReplies($res); } catch (\Throwable $e) { $res['errors'][] = 'push: ' . $e->getMessage(); }
         try { self::pushCloses($res); } catch (\Throwable $e) { $res['errors'][] = 'close: ' . $e->getMessage(); }
+        try { self::syncProducts(); } catch (\Throwable $e) { $res['errors'][] = 'products: ' . $e->getMessage(); }
         return $res;
     }
 }
