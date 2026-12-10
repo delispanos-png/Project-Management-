@@ -193,8 +193,8 @@ class WpTickets
         if ($att) { $p['attachments'] = base64_encode(json_encode($att)); }
 
         /* Εργασία που άνοιξαν ήδη οι συνάδελφοι με αυτόν τον αριθμό → δένεται αυτή (όχι διπλή). */
-        $task = Capsule::table('mod_cpm_tasks')->where('ticket_ref', (string) $wpId)->whereNull('ticketid')->orderBy('id')->value('id');
-        self::$linkTask = ['wp' => $wpId, 'task' => $task ? (int) $task : 0];
+        $task = self::findTask($wpId)['live'];
+        self::$linkTask = ['wp' => $wpId, 'task' => $task];
         self::$importing = true;
         try {
             $r = localAPI('OpenTicket', $p);
@@ -209,8 +209,9 @@ class WpTickets
         $tid = (int) $r['id'];
         Capsule::table('tbltickets')->where('id', $tid)->update(['flag' => 0]);     // κανείς — τον βάζει ο project manager
         $taskId = (int) Capsule::table('mod_cpm_tasks')->where('ticketid', $tid)->orderBy('id')->value('id');
-        if ($taskId) {
-            Capsule::table('mod_cpm_tasks')->where('id', $taskId)->update(['ticket_ref' => (string) $wpId]);
+        if ($taskId) {      // το πεδίο γράφεται μόνο αν είναι κενό — ό,τι έγραψαν οι συνάδελφοι μένει
+            Capsule::table('mod_cpm_tasks')->where('id', $taskId)->where(function ($q) { $q->whereNull('ticket_ref')->orWhere('ticket_ref', ''); })
+                ->update(['ticket_ref' => (string) $wpId]);
         }
         Capsule::table('mod_cpm_wp_tickets')->insert(['wp_id' => $wpId, 'ticket_id' => $tid, 'task_id' => $taskId ?: null,
             'email' => mb_substr((string) ($a['email'] ?? ''), 0, 190), 'closed_wp' => 0, 'created_at' => date('Y-m-d H:i:s')]);
@@ -219,6 +220,77 @@ class WpTickets
                 . (!empty($link['task']) ? ' (δέθηκε στην υπάρχουσα εργασία)' : ''));
         }
         return $tid;
+    }
+
+    /** Αριθμοί WP μέσα στο πεδίο «Ticket — παλιά πλατφόρμα» (π.χ. «90777», «86630_86749», «8945189941» = δύο κολλητοί). */
+    public static function refNumbers($ref)
+    {
+        $out = [];
+        preg_match_all('/\d+/', (string) $ref, $m);
+        foreach ($m[0] as $d) {
+            foreach ((strlen($d) > 5 && strlen($d) % 5 === 0) ? str_split($d, 5) : [$d] as $x) { $out[] = (int) $x; }
+        }
+        return $out;
+    }
+
+    /** Εργασία με αυτόν τον αριθμό WP στο πεδίο: live = ανοιχτή χωρίς ticket WHMCS· done = μόνο κλεισμένες/ακυρωμένες. */
+    public static function findTask($wpId)
+    {
+        $wpId = (int) $wpId;
+        $closed = Db::statusIds(['done', 'cancel']);
+        $live = 0; $done = [];
+        foreach (Capsule::table('mod_cpm_tasks')->where('ticket_ref', 'like', '%' . $wpId . '%')->orderBy('id')
+                ->get(['id', 'ticketid', 'status_id']) as $t) {
+            if (!in_array($wpId, self::refNumbers(Capsule::table('mod_cpm_tasks')->where('id', $t->id)->value('ticket_ref')), true)) { continue; }
+            if (in_array((int) $t->status_id, $closed, true)) { $done[] = (int) $t->id; continue; }
+            if (!$live && !$t->ticketid) { $live = (int) $t->id; }
+        }
+        return ['live' => $live, 'done' => $done];
+    }
+
+    /** Ημερομηνία GMT του WP → τοπική ώρα του WHMCS. */
+    private static function localDate($gmt)
+    {
+        $ts = strtotime((string) $gmt . ' UTC');
+        return $ts ? date('Y-m-d H:i:s', $ts) : null;
+    }
+
+    /**
+     * Μαζική εισαγωγή όσων tickets ήταν ΑΝΟΙΧΤΑ στο WP πριν τη γέφυρα (10/12/2026, απόφαση χρήστη):
+     * με όλο το ιστορικό και τις αρχικές ημερομηνίες· δένεται η ανοιχτή εργασία που έχει τον αριθμό στο πεδίο.
+     * Αν η μόνη εργασία είναι Ολοκληρωμένη/Ακυρωμένη, ΔΕΝ εισάγεται — αναφέρεται για απόφαση.
+     */
+    public static function backfill($go = false, $only = 0)
+    {
+        self::install();
+        $rep = ['linked' => [], 'new' => [], 'done_only' => [], 'mapped' => 0, 'errors' => []];
+        $ids = $only ? [(int) $only] : self::call('open')['ids'];
+        foreach ($ids as $wpId) {
+            if (Capsule::table('mod_cpm_wp_tickets')->where('wp_id', $wpId)->exists()) { $rep['mapped']++; continue; }
+            $f = self::findTask($wpId);
+            if (!$f['live'] && $f['done']) { $rep['done_only'][$wpId] = $f['done']; continue; }
+            $rep[$f['live'] ? 'linked' : 'new'][$wpId] = $f['live'];
+            if (!$go) { continue; }
+            try {
+                $j = self::call('ticket', ['id' => $wpId, 'replies' => true], 120);
+                $tid = self::import($j['ticket']);
+                $d = $j['ticket']['date_gmt'] ?? '';
+                if ($d && ($loc = self::localDate($d))) {
+                    Capsule::table('tbltickets')->where('id', $tid)->update(['date' => $loc, 'lastreply' => $loc]);
+                }
+                foreach ($j['replies'] as $r) {
+                    $rid = self::importReply($r);
+                    if ($rid && ($loc = self::localDate($r['date_gmt'] ?? ''))) {
+                        Capsule::table('tblticketreplies')->where('id', $rid)->update(['date' => $loc]);
+                        Capsule::table('tbltickets')->where('id', $tid)->update(['lastreply' => $loc]);
+                    }
+                }
+                Capsule::table('tbltickets')->where('id', $tid)->update(['flag' => 0]);
+            } catch (\Throwable $e) {
+                $rep['errors'][] = 'WP #' . $wpId . ': ' . $e->getMessage();
+            }
+        }
+        return $rep;
     }
 
     /** Απάντηση γραμμένη στο WP (πελάτη ή συναδέλφου) → WHMCS. */
@@ -301,6 +373,27 @@ class WpTickets
             ->where('w.closed_wp', 1)->where('t.status', '<>', 'Closed')->update(['w.closed_wp' => 0]);
     }
 
+    /**
+     * Το WordPress είναι ο MASTER της κατάστασης για τα tickets που ξεκίνησαν από εκεί (απόφαση χρήστη 10/12/2026):
+     * κλειστό στο WP + ανοιχτό στο WHMCS → κλείνει στο WHMCS (χωρίς email). Μόνο για δεμένα (mod_cpm_wp_tickets).
+     */
+    public static function reconcile(&$res)
+    {
+        $rows = Capsule::table('mod_cpm_wp_tickets as w')->join('tbltickets as t', 't.id', '=', 'w.ticket_id')
+            ->whereNotIn('t.status', ['Closed'])->pluck('w.ticket_id', 'w.wp_id')->all();
+        foreach (array_chunk(array_keys($rows), 400) as $chunk) {
+            $states = (array) self::call('states', ['ids' => $chunk])['states'];
+            foreach ($states as $wpId => $st) {
+                if ($st !== 'closed') { continue; }
+                self::$importing = true;
+                try { localAPI('UpdateTicket', ['ticketid' => (int) $rows[$wpId], 'status' => 'Closed']); }
+                finally { self::$importing = false; }
+                Capsule::table('mod_cpm_wp_tickets')->where('wp_id', (int) $wpId)->update(['closed_wp' => 1]);
+                $res['closed_in']++;
+            }
+        }
+    }
+
     /* ───────────────────────── ο κύκλος ───────────────────────── */
 
     public static function sync()
@@ -347,6 +440,7 @@ class WpTickets
         }
         try { self::pushReplies($res); } catch (\Throwable $e) { $res['errors'][] = 'push: ' . $e->getMessage(); }
         try { self::pushCloses($res); } catch (\Throwable $e) { $res['errors'][] = 'close: ' . $e->getMessage(); }
+        try { self::reconcile($res); } catch (\Throwable $e) { $res['errors'][] = 'states: ' . $e->getMessage(); }
         return $res;
     }
 }
