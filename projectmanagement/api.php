@@ -1299,9 +1299,47 @@ function cnp_guac_launch($protocol, $host, $port, $user, $pass, $extra = [])
 }
 
 /** Ποιος επιτρέπεται να απαντά σε ΠΕΛΑΤΕΣ: διαχειριστές + επικεφαλής ομάδων. */
+/**
+ * ΥΠΕΥΘΥΝΟΙ TICKETS (απόφαση χρήστη 10/12/2026) — ΟΝΟΜΑΣΤΙΚΑ, όχι θέση/ομάδα/πλήρης πρόσβαση:
+ * Παναγιώτης Ντελής (2), Εμμανουέλα Ευστρατιάδου (3), Βασίλης Βακρινός (10), Θύμιος Δημητρόπουλος (20).
+ *  - ΜΟΝΟ αυτοί απαντούν στον πελάτη.
+ *  - ΜΟΝΟ αυτοί βλέπουν τα tickets χωρίς ανάθεση και αναθέτουν.
+ *  - Βλέπουν ΟΛΑ τα tickets (για να απαντούν και σε όσα δουλεύουν οι χειριστές με εσωτερικές σημειώσεις).
+ * Λίστα: ρύθμιση `ticket_managers` (ids με κόμμα).
+ */
+function cnp_ticket_managers()
+{
+    static $ids = null;
+    if ($ids === null) {
+        $raw = Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', 'ticket_managers')->value('value');
+        $ids = array_values(array_filter(array_map('intval', preg_split('/[,\s]+/', (string) ($raw ?? '2,3,10,20')))));
+    }
+    return $ids;
+}
+function cnp_is_ticket_manager($adminId)
+{
+    return in_array((int) $adminId, cnp_ticket_managers(), true);
+}
+/** Βλέπει/χειρίζεται αυτό το ticket; Χωρίς ανάθεση → μόνο οι υπεύθυνοι. Με ανάθεση → υπεύθυνοι, πλήρης πρόσβαση, ο ίδιος. */
+function cnp_ticket_visible($adminId, $isFull, $flag)
+{
+    if (cnp_is_ticket_manager($adminId)) {
+        return true;
+    }
+    if ((int) $flag === 0) {
+        return false;
+    }
+    return $isFull || (int) $flag === (int) $adminId;
+}
+/** Απάντηση προς τον πελάτη: ΜΟΝΟ οι υπεύθυνοι tickets (10/12/2026). */
 function cnp_can_reply_clients($adminId, $isFull)
 {
-    if ($isFull) {
+    return cnp_is_ticket_manager($adminId);
+}
+/** Ταξινόμηση ticket (περιοχή/ρίζα): διαχειριστής ή επικεφαλής ομάδας — όπως πριν. */
+function cnp_can_classify_tickets($adminId, $isFull)
+{
+    if ($isFull || cnp_is_ticket_manager($adminId)) {
         return true;
     }
     try {
@@ -5215,7 +5253,7 @@ case 'boot':
     out(['viewPins' => json_decode((string) Db::pref($adminId, 'view_pins', '[]'), true) ?: [],
         'inboxUnread' => cnp_inbox_unread($adminId),   // ο μετρητής του μενού από την πρώτη στιγμή, όχι μετά τον 1ο σφυγμό
         'me' => ['id' => $adminId, 'name' => Db::adminName($adminId), 'ini' => initials(Db::adminName($adminId)), 'full' => $FULL,
-            'canReply' => cnp_can_reply_clients($adminId, $FULL), 'areas' => cnp_admin_areas($adminId, $FULL),
+            'canReply' => cnp_can_reply_clients($adminId, $FULL), 'tkMgr' => cnp_is_ticket_manager($adminId), 'canClassify' => cnp_can_classify_tickets($adminId, $FULL), 'areas' => cnp_admin_areas($adminId, $FULL),
             /* Οι αναλυτικές δυνατότητες: το μενού κρύβει πια ΣΤΟΙΧΕΙΑ, όχι μόνο ενότητες. */
             'caps' => cnp_admin_caps($adminId, $FULL),
             'explicitCaps' => cnp_explicit_caps(),   // ονομαστικές: δεν κληρονομούνται από το κύκλωμα
@@ -6135,7 +6173,7 @@ case 'myday':
                     ->whereNotIn('status', ['Closed', 'Cancelled'])
                     ->first(['id', 'tid', 'title', 'name', 'flag', 'date']);
                 if (!$tkS) { continue; }
-                if (!$FULL && (int) $tkS->flag !== $adminId && (int) $tkS->flag !== 0) { continue; }
+                if (!cnp_ticket_visible($adminId, $FULL, (int) $tkS->flag)) { continue; }
                 $dueTs = strtotime((string) $sl->sla_due);
                 $dl[] = ['kind' => 'sla', 'id' => (int) $tkS->id, 'title' => (string) $tkS->title,
                     'sub' => 'SLA · #' . $tkS->tid . ($tkS->name ? ' · ' . $tkS->name : ''), 'color' => '',
@@ -14359,8 +14397,17 @@ case 'tickets':
             $tq->where(function ($w) { $w->where('flag', 0)->orWhereNull('flag'); });
         }
     }
-    if (!$FULL && $view !== 'unassigned') {
-        $tq->where('flag', $adminId); // agents: δικά τους (+ αδέσποτα στο unassigned)
+    /* Υπεύθυνοι tickets: όλα. Πλήρης πρόσβαση: όλα ΕΚΤΟΣ από τα χωρίς ανάθεση. Χειριστές: μόνο τα δικά τους.
+       Τα χωρίς ανάθεση τα βλέπουν ΜΟΝΟ οι υπεύθυνοι (10/12/2026). */
+    $TKM = cnp_is_ticket_manager($adminId);
+    if (!$TKM) {
+        if ($view === 'unassigned') {
+            $tq->whereRaw('1 = 0');
+        } elseif ($FULL) {
+            $tq->where('flag', '>', 0);
+        } else {
+            $tq->where('flag', $adminId);
+        }
     }
     if ($q !== '') {
         $like = '%' . $q . '%';
@@ -14400,18 +14447,19 @@ case 'tickets':
     }
     /* Αριθμός σε κάθε καρτέλα (10/12/2026): ίδιοι κανόνες με τις καρτέλες (agent: μόνο τα δικά του,
        εκτός από «Χωρίς ανάθεση»)· χωρίς αναζήτηση/φίλτρα — το σύνολο κάθε κατάστασης. */
-    $tabCounts = (function () use ($FULL, $adminId) {
+    $tabCounts = (function () use ($FULL, $adminId, $TKM) {
         $last = "COALESCE((SELECT r.admin FROM tblticketreplies r WHERE r.tid = t.id ORDER BY r.id DESC LIMIT 1), '')";
-        $own = $FULL ? '1' : 't.flag = ' . (int) $adminId;
+        $own = $TKM ? '1' : ($FULL ? 'COALESCE(t.flag, 0) > 0' : 't.flag = ' . (int) $adminId);
         $c = Capsule::selectOne("SELECT
                 SUM($own) AS open_,
                 SUM(t.flag = ?) AS mine,
-                SUM(COALESCE(t.flag, 0) = 0) AS unassigned,
+                SUM(COALESCE(t.flag, 0) = 0 AND " . ($TKM ? '1' : '0') . ") AS unassigned,
                 SUM(($own) AND $last = '') AS waiting,
                 SUM(($own) AND $last <> '') AS wclient
             FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled')", [(int) $adminId]);
         $closed = Capsule::table('tbltickets')->where('status', 'Closed')
-            ->when(!$FULL, function ($w) use ($adminId) { $w->where('flag', $adminId); })->count();
+            ->when(!$TKM && !$FULL, function ($w) use ($adminId) { $w->where('flag', $adminId); })
+            ->when(!$TKM && $FULL, function ($w) { $w->where('flag', '>', 0); })->count();
         return ['open' => (int) $c->open_, 'mine' => (int) $c->mine, 'unassigned' => (int) $c->unassigned,
             'waiting' => (int) $c->waiting, 'wclient' => (int) $c->wclient, 'closed' => (int) $closed];
     })();
@@ -14485,7 +14533,7 @@ case 'ticket':
     if (!$tk) {
         fail('ticket', 404);
     }
-    if (!$FULL && (int) $tk->flag !== $adminId && (int) $tk->flag !== 0) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
         fail('ticket', 403);
     }
     $attList = function ($str, $rid) {
@@ -14693,11 +14741,11 @@ case 'ticket_reply':
     if (!$tk || $msg === '') {
         fail('input');
     }
-    if (!$FULL && (int) $tk->flag !== $adminId && (int) $tk->flag !== 0) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
         fail('ticket', 403);
     }
     if (!cnp_can_reply_clients($adminId, $FULL)) {
-        fail('Μόνο ο επικεφαλής ομάδας ή διαχειριστής απαντά στον πελάτη — χρησιμοποίησε εσωτερική σημείωση', 403);
+        fail('Στον πελάτη απαντούν μόνο οι υπεύθυνοι tickets — χρησιμοποίησε εσωτερική σημείωση', 403);
     }
     // συνημμένα: έλεγχος ΠΡΙΝ σταλεί η απάντηση, αποθήκευση WHMCS-style στο attachmentsnew
     $attNames = [];
@@ -16136,7 +16184,7 @@ case 'ticket_att':                     // ασφαλές κατέβασμα συ
     if (!$tk) {
         fail('ticket', 404);
     }
-    if (!$FULL && (int) $tk->flag !== $adminId && (int) $tk->flag !== 0) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
         fail('ticket', 403);
     }
     if ($rid) {
@@ -16163,14 +16211,17 @@ case 'ticket_update':
     if (!$tk) {
         fail('ticket', 404);
     }
-    if (!$FULL && (int) $tk->flag !== $adminId && (int) $tk->flag !== 0) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
         fail('ticket', 403);
     }
     $upd = ['ticketid' => $tid];
     if (array_key_exists('status', $in) && $in['status'] !== '') {
         $upd['status'] = $in['status'];
     }
-    if ($FULL && array_key_exists('flag', $in)) {
+    if (array_key_exists('flag', $in) && !cnp_is_ticket_manager($adminId)) {
+        fail('Την ανάθεση tickets την κάνουν μόνο οι υπεύθυνοι tickets', 403);
+    }
+    if (array_key_exists('flag', $in)) {
         /* flag 0 το UpdateTicket το αγνοεί: η ανάθεση αφαιρείται ΜΟΝΟ με removeFlag (05/11/2026) */
         if ((int) $in['flag']) { $upd['flag'] = (int) $in['flag']; } else { $upd['removeFlag'] = true; } // ανάθεση: μόνο διαχειριστές
     }
@@ -16283,7 +16334,7 @@ case 'ticket_note':
     }
     /* Ίδιος κανόνας με ticket/ticket_reply/ticket_update (05/11/2026): χωρίς αυτόν, χειριστής έγραφε
        σε ξένο ticket και μάλιστα δημιουργούσε εργασία πάνω του. Δικό του ή χωρίς ανάθεση = ΟΚ. */
-    if (!$FULL && (int) $tk->flag !== $adminId && (int) $tk->flag !== 0) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
         fail('Το ticket είναι ανατεθειμένο σε άλλον', 403);
     }
     $task = Db::taskForTicket($tid);
@@ -18107,7 +18158,7 @@ case 'chat_status':                     // Χειροκίνητη δήλωση �
 
 /* ============ 🏷 ΚΑΤΗΓΟΡΙΟΠΟΙΗΣΗ TICKETS (root-cause) ============ */
 case 'ticket_classify':                 // ο διαχειριστής/επικεφαλής ταξινομεί
-    if (!cnp_can_reply_clients($adminId, $FULL)) {
+    if (!cnp_can_classify_tickets($adminId, $FULL)) {
         fail('Μόνο διαχειριστής ή επικεφαλής ταξινομεί tickets', 403);
     }
     $tid7 = (int) ($in['ticket'] ?? 0);
@@ -18127,7 +18178,7 @@ case 'ticket_classify':                 // ο διαχειριστής/επικ�
     out(['ok' => true]);
 
 case 'classify_suggest':               // ✨ AI προτείνει area+cause από το περιεχόμενο
-    if (!cnp_can_reply_clients($adminId, $FULL)) {
+    if (!cnp_can_classify_tickets($adminId, $FULL)) {
         fail('perm', 403);
     }
     $tid7 = (int) ($in['ticket'] ?? 0);
