@@ -112,7 +112,37 @@ add_action('rest_api_init', function () {
         'callback' => function (WP_REST_Request $r) {
             $p = get_post((int) ($r->get_json_params()['id'] ?? 0));
             if (!$p || $p->post_type !== 'ticket') { return new WP_Error('cloudon_nf', 'not found', ['status' => 404]); }
-            return ['ok' => true, 'ticket' => cloudon_pm_ticket_row($p)];
+            $out = ['ok' => true, 'ticket' => cloudon_pm_ticket_row($p)];
+            if (!empty($r->get_json_params()['replies'])) {          // όλο το ιστορικό (μαζική εισαγωγή ανοιχτών)
+                $out['replies'] = [];
+                foreach (get_posts(['post_type' => 'ticket_reply', 'post_parent' => $p->ID, 'post_status' => ['read', 'unread'],
+                        'numberposts' => -1, 'orderby' => 'ID', 'order' => 'ASC']) as $x) {
+                    $out['replies'][] = ['id' => (int) $x->ID, 'ticket' => (int) $p->ID, 'date_gmt' => $x->post_date_gmt,
+                        'html' => (string) $x->post_content, 'author' => cloudon_pm_user($x->post_author),
+                        'customer' => ((int) $x->post_author === (int) $p->post_author), 'files' => cloudon_pm_files($x->ID)];
+                }
+            }
+            return $out;
+        }]);
+
+    /* Κατάσταση (open/closed) για λίστα tickets — το WP είναι ο master της κατάστασης για τα δεμένα. */
+    register_rest_route('cloudon/v1', '/states', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            $out = [];
+            foreach (array_slice(array_map('intval', (array) ($r->get_json_params()['ids'] ?? [])), 0, 500) as $id) {
+                $p = get_post($id);
+                $out[$id] = (!$p || $p->post_type !== 'ticket' || $p->post_status === 'trash') ? 'gone' : (string) get_post_meta($id, '_wpas_status', true);
+            }
+            return ['ok' => true, 'states' => (object) $out];
+        }]);
+
+    /* Ανοιχτά tickets (μαζική εισαγωγή όσων ήταν ανοιχτά πριν τη γέφυρα). */
+    register_rest_route('cloudon/v1', '/open', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            global $wpdb;
+            $ids = $wpdb->get_col("SELECT p.ID FROM {$wpdb->posts} p JOIN {$wpdb->postmeta} m ON m.post_id=p.ID AND m.meta_key='_wpas_status'
+                WHERE p.post_type='ticket' AND m.meta_value='open' AND p.post_status NOT IN ('trash','auto-draft','draft') ORDER BY p.ID");
+            return ['ok' => true, 'ids' => array_map('intval', $ids)];
         }]);
 
     register_rest_route('cloudon/v1', '/reply', ['methods' => 'POST', 'permission_callback' => $perm,
