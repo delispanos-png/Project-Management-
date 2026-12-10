@@ -163,9 +163,9 @@ function cloudon_mail_tpl($case, $lang)
             return [$el ? 'Το αίτημά σας έκλεισε — #{ticket_id}' : 'Your request has been closed — #{ticket_id}',
                 cloudon_mail_h2($el ? 'Το αίτημά σας έκλεισε' : 'Your request has been closed') . $hello
                 . '<p style="margin:0 0 15px">' . ($el ? 'Το αίτημά σας ολοκληρώθηκε και έκλεισε.' : 'Your request has been completed and closed.') . '</p>'
-                . cloudon_mail_rows([$num => '#{ticket_id}', $sub => '{ticket_title}']) . $btn
-                . cloudon_mail_note($el ? 'Αν χρειάζεστε ακόμη βοήθεια, απαντήστε στο αίτημα και θα ανοίξει ξανά με όλο το ιστορικό του.'
-                    : 'If you still need help, reply to the request and it will reopen with its full history.')];
+                . cloudon_mail_rows([$num => '#{ticket_id}', $sub => '{ticket_title}']) . '{cl_rating}'
+                . cloudon_mail_note($el ? 'Αν χρειάζεστε ακόμη βοήθεια, <a href="{ticket_url}" style="color:#0067a5">απαντήστε στο αίτημα</a> και θα ανοίξει ξανά με όλο το ιστορικό του.'
+                    : 'If you still need help, <a href="{ticket_url}" style="color:#0067a5">reply to the request</a> and it will reopen with its full history.')];
         /* προς την ομάδα (support@) — ίδιο πλαίσιο, ελληνικά */
         case 'client_reply':
             return ['Νέα απάντηση πελάτη — #{ticket_id} {ticket_title}',
@@ -192,8 +192,12 @@ add_filter('wpas_email_notifications_pre_fetch_subject', function ($v, $postId, 
 }, 20, 3);
 
 add_filter('wpas_email_notifications_pre_fetch_content', function ($v, $postId, $case) {
-    $t = cloudon_mail_tpl($case, cloudon_mail_lang($postId));
-    return $t ? $t[1] : $v;
+    $lang = cloudon_mail_lang($postId);
+    $t = cloudon_mail_tpl($case, $lang);
+    if (!$t) { return $v; }
+    /* 👍/👎 στο email ολοκλήρωσης (cloudon-ticket-rating.php)· χωρίς το plugin, απλώς φεύγει η ετικέτα. */
+    $rate = function_exists('cloudon_rate_block') ? cloudon_rate_block((int) $postId, $lang === 'el') : '';
+    return str_replace('{cl_rating}', $rate, $t[1]);
 }, 20, 3);
 
 /* Πλαίσιο: κρατάμε το σώμα ΠΡΙΝ το template του Awesome Support και το βάζουμε στο δικό μας. */

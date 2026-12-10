@@ -14713,7 +14713,11 @@ case 'ticket':
             'email' => $tk->email, 'status' => $tk->status, 'urgency' => $tk->urgency,
             'flag' => (int) $tk->flag ?: null, 'dept' => (int) $tk->did, 'slaDue' => $sla,
             'wp' => Capsule::schema()->hasTable('mod_cpm_wp_tickets')
-                ? ((int) Capsule::table('mod_cpm_wp_tickets')->where('ticket_id', $tid)->value('wp_id') ?: null) : null],
+                ? ((int) Capsule::table('mod_cpm_wp_tickets')->where('ticket_id', $tid)->value('wp_id') ?: null) : null,
+            /* βαθμολογία πελάτη από το email ολοκλήρωσης (WP) */
+            'rating' => Capsule::schema()->hasTable('mod_cpm_wp_ratings')
+                ? (function () use ($tid) { $r = Capsule::table('mod_cpm_wp_ratings')->where('ticket_id', $tid)->first(['value', 'comment', 'rated_at']);
+                    return $r ? ['value' => $r->value, 'comment' => (string) $r->comment, 'at' => $r->rated_at] : null; })() : null],
         'suggest' => $suggest, 'quota' => $tq9,
         'class' => (function () use ($tid) {
             $cl = Capsule::table('mod_cpm_ticket_class')->where('ticketid', $tid)->first();

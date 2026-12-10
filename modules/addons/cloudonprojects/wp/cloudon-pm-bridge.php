@@ -259,6 +259,23 @@ add_action('rest_api_init', function () {
             return ['ok' => true, 'set' => $set];
         }]);
 
+    /* Βαθμολογίες πελατών (cloudon-ticket-rating.php) που άλλαξαν μετά το «since» (GMT). */
+    register_rest_route('cloudon/v1', '/ratings', ['methods' => 'POST', 'permission_callback' => $perm,
+        'callback' => function (WP_REST_Request $r) {
+            global $wpdb;
+            $since = (string) ($r->get_json_params()['since'] ?? '');
+            $rows = $wpdb->get_results($wpdb->prepare(
+                "SELECT post_id, meta_value AS at FROM {$wpdb->postmeta} WHERE meta_key='_cloudon_rating_at' AND meta_value>%s ORDER BY meta_value ASC LIMIT 200",
+                $since));
+            $out = [];
+            foreach ($rows as $x) {
+                $out[] = ['wp_id' => (int) $x->post_id, 'at' => (string) $x->at,
+                    'value' => (string) get_post_meta($x->post_id, '_cloudon_rating', true),
+                    'comment' => (string) get_post_meta($x->post_id, '_cloudon_rating_comment', true)];
+            }
+            return ['ok' => true, 'ratings' => $out];
+        }]);
+
     /* Ανοιχτά tickets (μαζική εισαγωγή όσων ήταν ανοιχτά πριν τη γέφυρα). */
     register_rest_route('cloudon/v1', '/open', ['methods' => 'POST', 'permission_callback' => $perm,
         'callback' => function (WP_REST_Request $r) {
