@@ -444,8 +444,10 @@ class WpTickets
     {
         $last = (int) self::cfg('wp_products_at', '0');
         if (!$force && time() - $last < 3600) { return null; }
-        $items = Capsule::table('mod_cpm_products')->where('active', 1)->whereNull('parent_id')->orderBy('sort')->orderBy('id')
-            ->get(['id', 'name', 'sort'])->map(function ($r) { return ['pid' => (int) $r->id, 'name' => (string) $r->name, 'sort' => (int) $r->sort]; })->all();
+        /* Μόνο όσα σημειώθηκαν «Στη φόρμα WordPress» (Ρυθμίσεις → Προϊόντα), με τη σειρά της λίστας. */
+        $items = Capsule::table('mod_cpm_products')->where('active', 1)->where('wp_show', 1)->whereNull('parent_id')
+            ->orderBy('sort')->orderBy('id')->get(['id', 'name', 'wp_name', 'sort'])
+            ->map(function ($r) { return ['pid' => (int) $r->id, 'name' => trim((string) ($r->wp_name ?: $r->name)), 'sort' => (int) $r->sort]; })->all();
         if (!$items) { return null; }
         $j = self::call('products', ['items' => $items]);
         self::setCfg('wp_products_at', time());
