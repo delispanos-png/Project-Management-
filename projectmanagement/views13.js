@@ -687,3 +687,333 @@ R.tkstats = async function () {
   await load();
   paint();
 };
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════
+   📥 ΠΡΟΘΑΛΑΜΟΣ TICKETS (12/12/2026) — #/desk
+   Αριστερά: «Προς ανάθεση» με σειρά 🐞 Bugs → 💶 Προσφορές/νέες δυνατότητες → υπόλοιπα, και μέσα σε
+   κάθε ομάδα κρισιμότητα + παλαιότητα. Δεξιά: ένα κουτί ανά agent με ό,τι κρατά.
+   Drag & drop (ή «↦» στο κινητό) φτιάχνει ΣΧΕΔΙΟ — δεν αλλάζει τίποτα μέχρι «✓ Εφαρμογή».
+   Αποφασίζουν οι υπεύθυνοι tickets· οι προτάσεις (★) έρχονται από το tk_triage (ποτέ Ντελής/Ευστρατιάδου).
+   ═══════════════════════════════════════════════════════════════════════════════════════════ */
+function dkStyle() {
+  if (document.getElementById('dkStyle')) { return; }
+  const st = document.createElement('style'); st.id = 'dkStyle';
+  st.textContent = `
+.dk-wrap{display:grid;grid-template-columns:minmax(330px,400px) minmax(0,1fr);gap:16px;align-items:start}
+.dk-desk{position:sticky;top:8px;background:var(--card);border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;max-height:calc(100vh - 120px)}
+.dk-desk.over,.dk-box.over{box-shadow:0 0 0 3px #0090dd55;border-color:#0090dd}
+.dk-dh{padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.dk-dh b{font-size:15px;color:var(--ink)}.dk-dh .n{float:right;font-weight:800;font-size:20px;color:#c2701a}
+.dk-dh small{display:block;color:var(--mut);font-size:11.5px;margin-top:3px}
+.dk-seg{display:flex;gap:4px;flex-wrap:wrap;margin-top:9px}
+.dk-seg button{font-size:11.5px;padding:3px 9px;border-radius:12px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+.dk-seg button.on{background:#0090dd;border-color:#0090dd;color:#fff}
+.dk-list{overflow:auto;padding:8px 10px 12px;flex:1;min-height:120px}
+.dk-grp{font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);margin:10px 4px 6px;display:flex;gap:6px;align-items:center}
+.dk-grp i{font-style:normal;background:var(--line);color:var(--ink);border-radius:10px;padding:0 7px;letter-spacing:0}
+.dk-card{background:var(--card);border:1px solid var(--line);border-left:4px solid #8291a9;border-radius:10px;padding:8px 10px 8px 10px;margin-bottom:6px;cursor:grab;position:relative;transition:box-shadow .12s,transform .12s}
+.dk-card:hover{box-shadow:0 3px 12px rgba(0,40,90,.09)}
+.dk-card.dragging{opacity:.45;transform:scale(.98)}
+.dk-card.k-bug{border-left-color:#e2515f}.dk-card.k-offer{border-left-color:#7b5cd6}
+.dk-card.draft{border-style:dashed;border-left-style:solid;background:#0090dd0b}
+.dk-card.ghost{opacity:.42;border-style:dashed}
+.dk-t{font-weight:700;font-size:12.5px;color:var(--ink);line-height:1.3;padding-right:24px;cursor:pointer}
+.dk-t:hover{text-decoration:underline}
+.dk-c{font-size:11px;color:var(--mut);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dk-ch{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px;align-items:center}
+.dk-b{font-size:10px;font-weight:700;padding:1px 7px;border-radius:9px;background:var(--line);color:var(--ink);white-space:nowrap}
+.dk-b.bug{background:#e2515f1c;color:#c0392b}.dk-b.offer{background:#7b5cd61c;color:#5a3fb0}
+.dk-b.l1{background:#e2515f;color:#fff}.dk-b.l2{background:#e2a33c26;color:#a86b00}.dk-b.l4{background:var(--line);color:var(--mut)}
+.dk-b.sug{background:#16a26a17;color:#12804f}.dk-b.cw{background:#f86c4920;color:#c04a28}
+.dk-b.due{background:#0090dd17;color:#0070b0}.dk-b.late{background:#e2515f17;color:#c0392b}
+.dk-go{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:7px;border:1px solid var(--line);background:var(--card);cursor:pointer;color:var(--mut);font-size:13px;line-height:20px}
+.dk-go:hover{color:#0090dd;border-color:#0090dd}
+.dk-boxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px}
+.dk-box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 12px 10px;min-height:150px;display:flex;flex-direction:column;transition:box-shadow .12s,border-color .12s}
+.dk-box.mgr{background:transparent;border-style:dashed}
+.dk-bh{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:9px;align-items:center}
+.dk-av{width:38px;height:38px;border-radius:12px;background:#0090dd;color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
+.dk-box.mgr .dk-av{background:var(--line);color:var(--ink)}
+.dk-bh b{font-size:13.5px;color:var(--ink);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dk-bh small{font-size:11px;color:var(--mut);display:block}
+.dk-bn{text-align:right;font-weight:800;font-size:19px;color:var(--ink);line-height:1}
+.dk-bn small{font-size:10px;font-weight:600;color:var(--mut)}
+.dk-cap{height:7px;border-radius:4px;background:var(--line);overflow:hidden;margin:9px 0 3px;display:flex}
+.dk-cap i{display:block;height:100%;background:#0090dd}.dk-cap i.hot{background:#e2515f}.dk-cap i.add{background:repeating-linear-gradient(45deg,#16a26a,#16a26a 4px,#16a26aaa 4px,#16a26aaa 8px)}
+.dk-capt{font-size:10.5px;color:var(--mut);display:flex;justify-content:space-between;gap:6px;margin-bottom:6px}
+.dk-bl{flex:1;display:flex;flex-direction:column;gap:5px;min-height:40px}
+.dk-drop{border:2px dashed var(--line);border-radius:10px;color:var(--mut);font-size:11.5px;text-align:center;padding:10px;margin-top:4px}
+.dk-more{font-size:11.5px;color:#0090dd;cursor:pointer;background:none;border:0;padding:3px 0;text-align:left}
+.dk-plan{position:sticky;bottom:10px;z-index:20;margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+  background:#0d2a45;color:#fff;border-radius:14px;padding:11px 14px;box-shadow:0 10px 30px rgba(0,30,60,.28)}
+.dk-plan b{font-size:14px;color:#fff}.dk-plan span{font-size:12px;opacity:.85;color:#fff}
+.dk-plan .btn-o{background:transparent;color:#fff;border-color:#ffffff55}
+.dk-due{width:122px;flex:none;font-size:11px;border:1px solid var(--line);border-radius:6px;padding:1px 4px;height:22px;background:var(--card);color:var(--ink)}
+.dk-empty{color:var(--mut);font-size:12.5px;text-align:center;padding:26px 14px;line-height:1.5}
+.dk-legend{font-size:11.5px;color:var(--mut);margin:0 0 12px;line-height:1.5}
+.dk-legend b{color:var(--ink)}
+.dk-fill label{display:grid;grid-template-columns:20px 12px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
+.dk-fill .dot{width:10px;height:10px;border-radius:50%}
+.dk-fill small{color:var(--mut);font-size:11px;display:block}
+@media(max-width:1000px){.dk-wrap{grid-template-columns:minmax(0,1fr)}.dk-desk{position:static;max-height:none;min-width:0}.dk-list{max-height:60vh}}
+.dk-desk,.dk-box,.dk-card{min-width:0}
+@media(max-width:768px){.dk-boxes{grid-template-columns:1fr}.dk-card{cursor:default}}`;
+  document.head.appendChild(st);
+}
+
+R.desk = async function () {
+  setTop('Προθάλαμος tickets', 'Τα «Προς ανάθεση» και ποιος παίρνει τι — σύρε σε κουτί, μετά «Εφαρμογή»');
+  const me = S.boot.me || {};
+  if (!cnpCan('support.tickets') || !me.tkMgr) { cnpDenied('Υποστήριξη → Προθάλαμος tickets (μόνο υπεύθυνοι tickets)'); return; }
+  dkStyle();
+  const c = $('#content');
+  const LS = 'cnpDeskPlan';
+  const f = R.desk._f = R.desk._f || {kind: '', sort: 'prio', q: '', open: {}};
+  let D = null, T = null;
+  let plan = {};
+  try { plan = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch (e) { plan = {}; }
+  const savePlan = () => { try { localStorage.setItem(LS, JSON.stringify(plan)); } catch (e) { /* ιδιωτική περιήγηση */ } };
+  const ini = nm => { const p = String(nm || '?').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : (p[0] || '')[1] || '')).toUpperCase(); };
+  const dd = d => d ? ['Κυρ', 'Δευ', 'Τρι', 'Τετ', 'Πεμ', 'Παρ', 'Σαβ'][new Date(d + 'T12:00').getDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7) : '—';
+  const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ς/g, 'σ');
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  const load = async () => {
+    cnpSkel(c, '<div class="skel" style="height:80px;margin-bottom:14px"></div><div class="skel" style="height:520px"></div>');
+    const [a, b] = await Promise.all([api('desk').catch(e => ({error: e.message})), api('tk_triage').catch(e => ({error: e.message}))]);
+    if (a.error) { c.innerHTML = `<div class="card"><div class="empty" style="padding:36px">${esc(a.error)}</div></div>`; return false; }
+    D = a; T = b.error ? {items: [], people: []} : b;
+    /* σχέδιο: κρατάμε μόνο ό,τι υπάρχει ακόμη και ΔΕΝ έχει ήδη γίνει */
+    const byT = new Map(D.cards.map(x => [x.task, x]));
+    Object.keys(plan).forEach(k => { const x = byT.get(+k); if (!x || plan[k].to === locOrig(x)) { delete plan[k]; } });
+    savePlan();
+    return true;
+  };
+  const tri = x => (T.items || []).find(i => i.id === x.ticket) || null;
+  const pplOf = id => (T.people || []).find(p => p.id === id) || {urg: 0, hd: 6, free: D.workdays[0], load: 0};
+  const locOrig = x => x.desk ? 0 : x.holder;
+  const loc = x => (plan[x.task] ? plan[x.task].to : locOrig(x));
+  const KR = {bug: 0, offer: 1, '': 2};
+  const lvl = x => { const t = tri(x); return t ? t.lvl : 3; };
+  const score = x => { const t = tri(x); return (t ? t.score : 15) + Math.min(x.age, 120) / 4; };
+  const effM = x => { const t = tri(x); return t && t.eff ? t.eff : 30; };
+  /* Παράδοση στον πελάτη για άνθρωπο a: ό,τι επείγον έχει μπροστά του + όσα του βάλαμε στο σχέδιο + ο χρόνος του ticket. */
+  const dueFor = (x, a) => {
+    const p = pplOf(a), L = lvl(x), hd = p.hd || 6;
+    const ahead = (L === 1 ? Math.min((p.urg || 0) * 0.25, hd / 2) : (L === 2 ? 0.5 : 1) * (p.urg || 0))
+      + D.cards.filter(y => y.task !== x.task && plan[y.task] && plan[y.task].to === a).reduce((s, y) => s + effM(y) / 60, 0);
+    const days = Math.max(1, Math.ceil((ahead + effM(x) / 60) / hd));
+    return D.workdays[Math.min(days - 1, D.workdays.length - 1)];
+  };
+  const setPlan = (task, to) => {
+    const x = D.cards.find(y => y.task === task); if (!x) { return; }
+    if (to === locOrig(x)) { delete plan[task]; }
+    else { plan[task] = {to, due: to ? dueFor(x, to) : null, manual: false}; }
+    /* οι υπόλοιπες ημερομηνίες του ίδιου ανθρώπου ξαναϋπολογίζονται (εκτός από όσες άλλαξε ο χρήστης) */
+    Object.entries(plan).forEach(([k, v]) => { if (v.to && !v.manual) { const y = D.cards.find(z => z.task === +k); if (y) { v.due = dueFor(y, v.to); } } });
+    savePlan(); paint();
+  };
+  const sorted = arr => arr.slice().sort((a, b) => {
+    if (f.sort === 'age') { return b.age - a.age; }
+    if (f.sort === 'crit') { return lvl(a) - lvl(b) || score(b) - score(a); }
+    return KR[a.kind] - KR[b.kind] || (lvl(a) === 4) - (lvl(b) === 4) || score(b) - score(a);
+  });
+  const LV = {1: ['l1', '⚡ Κρίσιμο'], 2: ['l2', '▲ Υψηλό'], 3: ['', 'Κανονικό'], 4: ['l4', '🗄 Παλιό']};
+  const card = (x, where) => {
+    const t = tri(x), L = lvl(x), pl = plan[x.task];
+    const late = x.due && x.due < today();
+    const sugB = where === 'desk' && t && t.sug ? `<span class="dk-b sug" title="${esc((t.cands && t.cands[0] && t.cands[0].id === t.sug) ? t.cands[0].why : (t.whyWho || ''))}">★ ${esc((t.sugName || '').split(' ')[0])} · ${dd(t.sugDue)}</span>` : '';
+    const dueB = pl && pl.to ? `<input type="date" class="dk-due" data-pdue="${x.task}" value="${esc(pl.due || '')}" min="${today()}" title="Παράδοση στον πελάτη">`
+      : (x.due ? `<span class="dk-b ${late ? 'late' : 'due'}">📅 ${dd(x.due)}${late ? ' · εκπρόθ.' : ''}</span>` : '');
+    const why = t ? t.why.slice().sort((a, b) => b.p - a.p).slice(0, 3).map(w => '• ' + w.t).join('\n') : '';
+    return `<div class="dk-card k-${x.kind || 'n'}${pl ? ' draft' : ''}" draggable="true" data-tk="${x.task}" title="${esc(why)}">
+      <div class="dk-t" data-open="${x.ticket}">${esc(x.title)}</div>
+      <button class="dk-go" data-go="${x.task}" title="Μεταφορά σε…" aria-label="Μεταφορά σε">↦</button>
+      <div class="dk-c">${esc(x.client)} · #${esc(x.tid)} · πριν ${x.age} ημ.</div>
+      <div class="dk-ch">${x.kind ? `<span class="dk-b ${x.kind}" title="${esc(x.kindWhy)}">${x.kind === 'bug' ? '🐞 Bug' : '💶 Προσφορά / νέο'}</span>` : ''}
+        ${L !== 3 ? `<span class="dk-b ${LV[L][0]}">${LV[L][1]}</span>` : ''}
+        ${x.custWait ? '<span class="dk-b cw">⏳ περιμένει πελάτη</span>' : ''}
+        ${where !== 'desk' && !pl ? `<span class="dk-b" style="background:${esc(x.stColor || '#8291a9')}22">${esc(x.stTitle)}</span>` : ''}
+        ${where === 'desk' && x.prev && !pl ? `<span class="dk-b" title="Ποιος το είχε πριν τον προθάλαμο">ήταν: ${esc((nameOf(x.prev) || '').split(' ')[0])}</span>` : ''}
+        ${pl ? `<span class="dk-b sug">σχέδιο${pl.to ? '' : ' → προθάλαμος'}</span>` : ''}
+        ${sugB}${dueB}${x.timer ? `<span class="dk-b cw" title="Τρέχει χρονόμετρο">⏱ ${esc((nameOf(x.timer) || '').split(' ')[0])}</span>` : ''}</div>
+    </div>`;
+  };
+  const nameOf = id => (D.admins.find(a => a.id === +id) || {}).name || '';
+  const paint = () => {
+    const cards = D.cards;
+    const q = fold(f.q);
+    const match = x => !q || fold(x.title + ' ' + x.client + ' ' + x.tid).includes(q);
+    const desk = sorted(cards.filter(x => loc(x) === 0 && match(x) && (!f.kind || (f.kind === 'n' ? !x.kind : x.kind === f.kind))));
+    const deskAll = cards.filter(x => loc(x) === 0);
+    const nPlan = Object.keys(plan).length;
+    /* κουτιά: agents με ιστορικό tickets (tk_triage.people) + όποιος κρατά τώρα κάτι· υπεύθυνοι στο τέλος, διακεκομμένοι */
+    const ids = new Set((T.people || []).map(p => p.id));
+    cards.forEach(x => { const l = loc(x); if (l) { ids.add(l); } });
+    const boxIds = [...ids].filter(id => D.admins.some(a => a.id === id)).sort((a, b) => (D.mgr.includes(a) - D.mgr.includes(b)) || nameOf(a).localeCompare(nameOf(b), 'el'));
+    const tile = (n, l, sub, col, ic) => `<div class="su-stat"><div class="ic" style="background:${col}1a;color:${col}">${ic || I.ticket}</div><div><div class="n">${n}</div><div class="l">${l}${sub ? ` · <span>${sub}</span>` : ''}</div></div></div>`;
+    const grpHead = (k, n) => `<div class="dk-grp">${k === 'bug' ? '🐞 Bugs / βλάβες' : k === 'offer' ? '💶 Προσφορές & νέες δυνατότητες' : 'Υπόλοιπα'} <i>${n}</i></div>`;
+    let deskHtml = '';
+    if (f.sort === 'prio') {
+      for (const k of ['bug', 'offer', '']) { const g = desk.filter(x => x.kind === k); if (g.length) { deskHtml += grpHead(k, g.length) + g.map(x => card(x, 'desk')).join(''); } }
+    } else { deskHtml = desk.map(x => card(x, 'desk')).join(''); }
+    if (!desk.length) {
+      deskHtml = `<div class="dk-empty">${deskAll.length ? 'Κανένα με αυτά τα φίλτρα.' : (D.desk ? '✓ Ο προθάλαμος είναι άδειος — όλα έχουν άνθρωπο.' : 'Ο προθάλαμος δεν έχει στηθεί ακόμη.<br>Πάτα <b>«📥 Μεταφορά στον προθάλαμο…»</b> για να μαζέψεις εδώ τα tickets όλων — ή σύρε ένα ticket εδώ από κουτί.')}</div>`;
+    }
+    const box = id => {
+      const mine = sorted(cards.filter(x => loc(x) === id).filter(match));
+      const p = pplOf(id), hd = p.hd || 6, wk = 5 * hd;
+      const addH = cards.filter(x => plan[x.task] && plan[x.task].to === id).reduce((s, x) => s + effM(x) / 60, 0);
+      const inN = cards.filter(x => plan[x.task] && plan[x.task].to === id).length;
+      const outN = cards.filter(x => plan[x.task] && locOrig(x) === id && plan[x.task].to !== id).length;
+      const isMgr = D.mgr.includes(id);
+      const open = f.open[id];
+      const show = open ? mine : mine.slice(0, 6);
+      return `<div class="dk-box${isMgr ? ' mgr' : ''}" data-drop="${id}">
+        <div class="dk-bh"><div class="dk-av">${esc(ini(nameOf(id)))}</div>
+          <div style="min-width:0"><b>${esc(nameOf(id))}${p.away ? ' · 🌴' : ''}</b><small>${isMgr ? 'υπεύθυνος — δεν προτείνεται' : `ελεύθερος από ${dd(p.free)}`}</small></div>
+          <div class="dk-bn">${mine.length}<br><small>tickets</small></div></div>
+        ${isMgr ? '' : `<div class="dk-cap" title="Επείγουσα δουλειά ~${Math.round(p.urg || 0)} ώρ. + σχέδιο ~${(Math.round(addH * 10) / 10).toString().replace('.', ',')} ώρ. σε μία εβδομάδα (${wk} ώρ.)">
+          <i class="${(p.urg || 0) > 2 * hd ? 'hot' : ''}" style="width:${Math.min(100, (p.urg || 0) / wk * 100).toFixed(0)}%"></i><i class="add" style="width:${Math.min(100, addH / wk * 100).toFixed(0)}%"></i></div>
+        <div class="dk-capt"><span>~${Math.round(p.urg || 0)} ώρ. επείγοντα · ${p.load || 0} εργασίες</span><span>${inN ? '<b style="color:#12804f">+' + inN + '</b>' : ''}${outN ? ' <b style="color:#c0392b">−' + outN + '</b>' : ''}</span></div>`}
+        <div class="dk-bl">${show.map(x => card(x, 'box')).join('')}
+          ${mine.length > show.length ? `<button class="dk-more" data-bopen="${id}">+${mine.length - show.length} ακόμη</button>` : ''}
+          ${open && mine.length > 6 ? `<button class="dk-more" data-bopen="${id}">λιγότερα</button>` : ''}
+          ${mine.length ? '' : '<div class="dk-drop">σύρε εδώ</div>'}</div></div>`;
+    };
+    const lvlN = n => deskAll.filter(x => lvl(x) === n).length;
+    c.innerHTML = `
+      <div class="fbar" id="dkBar">
+        <button class="fchip" id="dkFill">📥 Μεταφορά στον προθάλαμο…</button>
+        ${D.lastBatch ? `<button class="fchip" id="dkUndo" title="Από ${esc(D.lastBatch.by)} · ${esc(D.lastBatch.at.slice(8, 10) + '/' + D.lastBatch.at.slice(5, 7) + ' ' + D.lastBatch.at.slice(11, 16))}">↶ Αναίρεση μεταφοράς (${D.lastBatch.n})</button>` : ''}
+        <button class="fchip" id="dkSug" title="Βάζει κάθε ticket του προθαλάμου στο κουτί της πρότασης (★) — ως σχέδιο">★ Προτάσεις στο σχέδιο</button>
+        ${fChip('Σειρά', fSel('dksort', [['prio', 'Bugs → Προσφορές → λοιπά'], ['crit', 'Κρισιμότητα'], ['age', 'Παλαιότητα']], f.sort), f.sort !== 'prio', '')}
+        ${fChip('Αναζήτηση', `<input class="fchip-s" id="dkQ" value="${esc(f.q)}" placeholder="τίτλος, πελάτης, #…" style="width:170px">`, !!f.q, '')}
+        <span class="fbar-sp"></span><span class="fbar-note">${esc(D.at.slice(11))}</span>
+        <button class="fchip" id="dkReload">↻</button>
+      </div>
+      <div class="cl-tiles">
+        ${tile(deskAll.length, 'προς ανάθεση', D.desk ? 'στον προθάλαμο' : 'δεν έχει στηθεί', '#c2701a')}
+        ${tile(deskAll.filter(x => x.kind === 'bug').length, 'bugs / βλάβες', 'πρώτα αυτά', '#e2515f')}
+        ${tile(deskAll.filter(x => x.kind === 'offer').length, 'προσφορές & νέα', 'πωλήσεις', '#7b5cd6', I.coin)}
+        ${tile(lvlN(1), 'κρίσιμα', lvlN(2) + ' υψηλά · ' + lvlN(4) + ' παλιά', '#0090dd', I.clock)}
+        ${tile(nPlan, 'στο σχέδιο', nPlan ? 'δεν έχουν εφαρμοστεί' : 'σύρε για να ξεκινήσεις', '#16a26a', I.users)}
+      </div>
+      <div class="dk-legend"><b>Σειρά στον προθάλαμο</b>: 🐞 bugs/βλάβες και 💶 προσφορές/νέες δυνατότητες πάνω (από τον τύπο εργασίας ή την αιτία, αλλιώς από λέξεις του τίτλου — φαίνεται στο κουτάκι),
+        μετά κρισιμότητα (αναμονή πελάτη, χωρίς απάντηση, SLA/πακέτο, επείγον, λήξη) και παλαιότητα. <b>★</b> = πρόταση με ημερομηνία παράδοσης. Πέρνα το ποντίκι πάνω σε ticket για τους λόγους.
+        <b>Σύρε</b> σε κουτί (ή «↦»): γίνεται <b>σχέδιο</b> — τίποτα δεν αλλάζει μέχρι «✓ Εφαρμογή».</div>
+      <div class="dk-wrap">
+        <div class="dk-desk" data-drop="0">
+          <div class="dk-dh"><span class="n">${deskAll.length}</span><b>📥 Προς ανάθεση</b><small>${desk.length !== deskAll.length ? desk.length + ' με τα φίλτρα · ' : ''}σύρε εδώ για να γυρίσει ticket χωρίς άνθρωπο</small>
+            <div class="dk-seg">${[['', 'Όλα'], ['bug', '🐞 Bugs'], ['offer', '💶 Προσφορές'], ['n', 'Λοιπά']].map(([k, l]) => `<button data-kind="${k}" class="${f.kind === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+          <div class="dk-list">${deskHtml}</div>
+        </div>
+        <div class="dk-boxes">${boxIds.map(box).join('')}</div>
+      </div>
+      ${nPlan ? `<div class="dk-plan"><b>Σχέδιο: ${nPlan} ${nPlan === 1 ? 'αλλαγή' : 'αλλαγές'}</b>
+        <span>${[...new Set(Object.values(plan).map(v => v.to))].map(to => (to ? nameOf(to).split(' ')[0] : 'προθάλαμος') + ' ' + Object.values(plan).filter(v => v.to === to).length).join(' · ')}</span>
+        <span class="fbar-sp" style="flex:1"></span>
+        <button class="btn btn-o btn-sm" id="dkClear">Καθαρισμός</button>
+        <button class="btn btn-p btn-sm" id="dkApply">✓ Εφαρμογή</button></div>` : ''}`;
+    window.CNP.cnpSearch && cnpSearch('dkQ', v => { f.q = v; paint(); const i = $('#dkQ'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } });
+  };
+
+  /* ── μεταφορά «σε…» (κινητό / χωρίς σύρσιμο) ── */
+  const chooser = async x => {
+    const t = tri(x);
+    const ids = [...new Set([...(t && t.cands ? t.cands.map(cc => cc.id) : []), ...(T.people || []).map(p => p.id)])].filter(id => D.admins.some(a => a.id === id));
+    const opts = [['0', '📥 Προθάλαμος (χωρίς άνθρωπο)']].concat(ids.map(id => [String(id), (t && t.sug === id ? '★ ' : '') + nameOf(id) + ' · έως ' + dd(dueFor(x, id))]))
+      .concat(D.admins.filter(a => !ids.includes(a.id)).map(a => [String(a.id), a.name + (D.mgr.includes(a.id) ? ' (υπεύθυνος)' : '')]));
+    const ovl = document.createElement('div'); ovl.className = 'ovl show'; ovl.style.zIndex = window.CNP.cnpTopZ() + 10;
+    ovl.innerHTML = `<div class="pal-box" style="margin:14vh auto 0;max-width:420px" role="dialog" data-cnp-dlg="1"><div style="padding:18px 20px">
+      <b style="font-size:15px;color:var(--ink)">Μεταφορά σε…</b><div class="mut" style="font-size:12px;margin:4px 0 10px">${esc(x.title)}</div>
+      <div style="display:flex;flex-direction:column;gap:4px;max-height:56vh;overflow:auto">${opts.map(([v, l]) => `<button class="btn btn-o" style="justify-content:flex-start;text-align:left" data-pick="${v}"${+v === loc(x) ? ' disabled' : ''}>${esc(l)}</button>`).join('')}</div>
+      <div style="text-align:right;margin-top:12px"><button class="btn btn-o" data-pick="x">Άκυρο</button></div></div></div>`;
+    document.body.appendChild(ovl);
+    return new Promise(res => { ovl.onclick = e => { const b = e.target.closest('[data-pick]'); if (b || e.target === ovl) { ovl.remove(); res(b && b.dataset.pick !== 'x' ? +b.dataset.pick : null); } }; });
+  };
+
+  /* ── «Μεταφορά στον προθάλαμο…» ── */
+  const fillDialog = async () => {
+    const st = D.statuses;
+    const sel = new Set(st.filter(s => s.def).map(s => s.id));
+    const ovl = document.createElement('div'); ovl.className = 'ovl show'; ovl.style.zIndex = window.CNP.cnpTopZ() + 10;
+    const holderSum = () => {
+      const m = {};
+      Object.entries(D.fillHolder).forEach(([k, n]) => { const [s9, h] = k.split(':').map(Number); if (sel.has(s9)) { m[h] = (m[h] || 0) + n; } });
+      return Object.entries(m).sort((a, b) => b[1] - a[1]).map(([h, n]) => (+h ? nameOf(+h).split(' ')[0] : 'χωρίς άνθρωπο') + ' ' + n).join(' · ');
+    };
+    const total = () => st.filter(s => sel.has(s.id)).reduce((a, s) => a + s.n, 0);
+    const draw = () => {
+      ovl.innerHTML = `<div class="pal-box" style="margin:8vh auto 0;max-width:520px" role="dialog" data-cnp-dlg="1"><div style="padding:20px 22px">
+        <b style="font-size:16px;color:var(--ink)">📥 Μεταφορά στον προθάλαμο</b>
+        <div class="mut" style="font-size:12.5px;margin:6px 0 12px;line-height:1.5">Τα tickets των καταστάσεων που διαλέγεις πάνε στο «Προς ανάθεση» <b>χωρίς άνθρωπο</b>
+          (ανάθεση και μπάλα αδειάζουν). Κρατιέται ποιος τα είχε — φαίνεται «ήταν: …» και υπάρχει <b>αναίρεση</b>. Όσα τρέχει χρονόμετρο μένουν εκεί που είναι.</div>
+        <div class="dk-fill">${st.map(s => `<label><input type="checkbox" data-fst="${s.id}"${sel.has(s.id) ? ' checked' : ''}><span class="dot" style="background:${esc(s.color || '#8291a9')}"></span>
+          <span>${esc(s.title)}<small>${s.custWait ? 'περιμένει πελάτη — καλύτερα να μείνει' : s.phase === 'after' ? 'η δουλειά έγινε, μένει έλεγχος/τιμολόγηση' : s.phase === 'work' ? 'κάποιος το δουλεύει τώρα' : 'αναμονή'}</small></span><b>${s.n}</b></label>`).join('')}</div>
+        <div style="font-size:12px;color:var(--mut);margin-top:10px">Από: ${esc(holderSum() || '—')}</div>
+        <div style="display:flex;gap:9px;justify-content:flex-end;margin-top:16px"><button class="btn btn-o" data-fx="no">Άκυρο</button>
+          <button class="btn btn-p" data-fx="go"${total() ? '' : ' disabled'}>Μεταφορά ${total()} tickets</button></div></div></div>`;
+    };
+    draw(); document.body.appendChild(ovl);
+    return new Promise(res => {
+      ovl.onchange = e => { const id = +e.target.dataset.fst; if (id) { if (e.target.checked) { sel.add(id); } else { sel.delete(id); } draw(); } };
+      ovl.onclick = e => { const b = e.target.closest('[data-fx]'); if (b || e.target === ovl) { ovl.remove(); res(b && b.dataset.fx === 'go' ? [...sel] : null); } };
+    });
+  };
+
+  const run = async () => { if (await load()) { paint(); } };
+  /* ── κλικ ── */
+  c.onclick = async e => {
+    const op = e.target.closest('[data-open]'); if (op) { window.CNP.openTicketQuick(+op.dataset.open, () => run()); return; }
+    const go = e.target.closest('[data-go]');
+    if (go) { const x = D.cards.find(y => y.task === +go.dataset.go); const to = x ? await chooser(x) : null; if (to !== null && x) { setPlan(x.task, to); } return; }
+    const kd = e.target.closest('[data-kind]'); if (kd) { f.kind = kd.dataset.kind; paint(); return; }
+    const bo = e.target.closest('[data-bopen]'); if (bo) { f.open[bo.dataset.bopen] = !f.open[bo.dataset.bopen]; paint(); return; }
+    if (e.target.closest('#dkReload')) { run(); return; }
+    if (e.target.closest('#dkClear')) { plan = {}; savePlan(); paint(); return; }
+    if (e.target.closest('#dkSug')) {
+      let n = 0;
+      D.cards.filter(x => loc(x) === 0).forEach(x => { const t = tri(x); if (t && t.sug && !plan[x.task]) { plan[x.task] = {to: t.sug, due: null, manual: false}; n++; } });
+      Object.entries(plan).forEach(([k, v]) => { if (v.to && !v.manual) { const y = D.cards.find(z => z.task === +k); if (y) { v.due = dueFor(y, v.to); } } });
+      savePlan(); paint(); toast(n ? n + ' tickets μπήκαν στο σχέδιο — έλεγξε και πάτα «Εφαρμογή»' : 'Δεν υπάρχουν προτάσεις για τον προθάλαμο', !n); return;
+    }
+    if (e.target.closest('#dkFill')) {
+      const sts = await fillDialog(); if (!sts || !sts.length) { return; }
+      const r = await api('desk_fill', {statuses: sts}).catch(er => ({error: er.message}));
+      if (r.error) { toast(r.error, true); return; }
+      toast(r.moved + ' tickets στον προθάλαμο' + (r.skipped.length ? ' · ' + r.skipped.length + ' έμειναν (τρέχει χρόνος)' : ''));
+      run(); return;
+    }
+    if (e.target.closest('#dkUndo')) {
+      const ok = await window.CNP.cnpDialog({title: 'Αναίρεση μεταφοράς', body: `Τα ${D.lastBatch.n} tickets της μεταφοράς (${D.lastBatch.by}) γυρίζουν στον άνθρωπο και στην κατάσταση που είχαν — όσα είναι ακόμη στον προθάλαμο. Όσα ανατέθηκαν στο μεταξύ μένουν όπως είναι.`, ok: 'Αναίρεση'});
+      if (!ok) { return; }
+      const r = await api('desk_undo', {batch: D.lastBatch.batch}).catch(er => ({error: er.message}));
+      if (r.error) { toast(r.error, true); return; }
+      toast(r.back + ' γύρισαν' + (r.kept ? ' · ' + r.kept + ' είχαν ήδη ανατεθεί' : '')); run(); return;
+    }
+    if (e.target.closest('#dkApply')) {
+      const mv = Object.entries(plan).map(([k, v]) => ({task: +k, to: v.to, due: v.due}));
+      const lines = mv.map(m => { const x = D.cards.find(y => y.task === m.task); return `#${x.tid} ${x.title.slice(0, 46)}\n     ${x.desk ? 'προθάλαμος' : (nameOf(x.holder) || 'κανείς')} → ${m.to ? nameOf(m.to) + ' · παράδοση ' + dd(m.due) : 'προθάλαμος'}`; }).join('\n');
+      const ok = await window.CNP.cnpDialog({title: 'Εφαρμογή σχεδίου · ' + mv.length, body: lines + '\n\nΚάθε άνθρωπος παίρνει εργασία + μπάλα, κατάσταση «Ανατέθηκε», έναρξη και λήξη = παράδοση, και ειδοποιείται.', ok: '✓ Εφαρμογή'});
+      if (!ok) { return; }
+      const r = await api('desk_apply', {moves: mv}).catch(er => ({error: er.message}));
+      if (r.error) { toast(r.error, true); return; }
+      plan = {}; savePlan();
+      if (r.errors && r.errors.length) { await window.CNP.cnpDialog({title: r.done + ' έγιναν · ' + r.errors.length + ' όχι', body: r.errors.map(x => 'εργασία #' + x.task + ': ' + x.why).join('\n'), cancel: null, ok: 'Εντάξει'}); }
+      else { toast(r.done + (r.done === 1 ? ' ανάθεση έγινε' : ' αναθέσεις έγιναν')); }
+      run(); return;
+    }
+  };
+  c.onchange = e => {
+    const el = e.target;
+    if (el.dataset.fk === 'dksort') { f.sort = el.value; paint(); return; }
+    if (el.dataset.pdue) { const p = plan[+el.dataset.pdue]; if (p) { p.due = el.value; p.manual = true; savePlan(); } }
+  };
+  /* ── drag & drop ── */
+  c.ondragstart = e => { const k = e.target.closest && e.target.closest('.dk-card'); if (!k) { return; } e.dataTransfer.setData('text/plain', k.dataset.tk); e.dataTransfer.effectAllowed = 'move'; k.classList.add('dragging'); };
+  c.ondragend = e => { const k = e.target.closest && e.target.closest('.dk-card'); if (k) { k.classList.remove('dragging'); } $$('.over', c).forEach(x => x.classList.remove('over')); };
+  c.ondragover = e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z) { return; } e.preventDefault(); e.dataTransfer.dropEffect = 'move'; $$('.over', c).forEach(x => { if (x !== z) { x.classList.remove('over'); } }); z.classList.add('over'); };
+  c.ondrop = e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z) { return; } e.preventDefault(); z.classList.remove('over'); const tk = +e.dataTransfer.getData('text/plain'); if (tk) { setPlan(tk, +z.dataset.drop); } };
+  await run();
+};

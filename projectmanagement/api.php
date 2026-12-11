@@ -1322,6 +1322,79 @@ function cnp_is_ticket_manager($adminId)
 {
     return in_array((int) $adminId, cnp_ticket_managers(), true);
 }
+/* ═══ 📥 ΠΡΟΘΑΛΑΜΟΣ TICKETS (12/12/2026) ═══
+   Κατάσταση «Προς ανάθεση»: εκεί μαζεύονται tickets χωρίς άνθρωπο, και οι υπεύθυνοι tickets τα μοιράζουν
+   (drag & drop σε κουτιά agents, ως ΣΧΕΔΙΟ, μετά «Εφαρμογή»). Το id της κατάστασης ζει στη ρύθμιση
+   desk_status — ΠΟΤΕ σκληρό id. Δημιουργείται την πρώτη φορά που γίνεται μεταφορά, μετά το Backlog
+   (το Backlog μένει η πρώτη κατάσταση: firstStatusId = νέες εργασίες). no_overrun: όσο περιμένει
+   ανάθεση, δεν «τρέχει» υπέρβαση εκτίμησης. Κάθε μεταφορά γράφεται στο mod_cpm_desk_log (αναίρεση). */
+function cnp_desk_status($create = false)
+{
+    $id = (int) Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', 'desk_status')->value('value');
+    if ($id && Capsule::table('mod_cpm_statuses')->where('id', $id)->exists()) { return $id; }
+    if (!$create) { return 0; }
+    $first = Capsule::table('mod_cpm_statuses')->orderBy('sort')->first(['id', 'sort']);
+    $after = $first ? (int) $first->sort : 0;
+    Capsule::table('mod_cpm_statuses')->where('sort', '>', $after)->increment('sort');
+    $id = (int) Capsule::table('mod_cpm_statuses')->insertGetId(['title' => 'Προς ανάθεση', 'color' => '#e2a33c', 'sort' => $after + 1,
+        'is_done' => 0, 'phase' => 'wait', 'no_overrun' => 1, 'cust_wait' => 0]);
+    Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', 'desk_status')->delete();
+    Capsule::table('tbladdonmodules')->insert(['module' => 'cloudonprojects', 'setting' => 'desk_status', 'value' => (string) $id]);
+    return $id;
+}
+/** Πού πάει μια εργασία όταν βγαίνει από τον προθάλαμο σε άνθρωπο: «Ανατέθηκε» (κατά τίτλο), αλλιώς η επόμενη αναμονής. */
+function cnp_desk_assigned_status()
+{
+    $ds = cnp_desk_status();
+    $id = (int) Capsule::table('mod_cpm_statuses')->where('title', 'Ανατέθηκε')->where('phase', 'wait')->value('id');
+    if ($id && $id !== $ds) { return $id; }
+    $dsSort = (int) Capsule::table('mod_cpm_statuses')->where('id', $ds)->value('sort');
+    $id = (int) Capsule::table('mod_cpm_statuses')->where('phase', 'wait')->where('cust_wait', 0)->where('sort', '>', $dsSort)->orderBy('sort')->value('id');
+    return $id ?: Db::firstStatusId();
+}
+function cnp_desk_log_table()
+{
+    if (Capsule::schema()->hasTable('mod_cpm_desk_log')) { return; }
+    Capsule::schema()->create('mod_cpm_desk_log', function ($t) {
+        $t->increments('id');
+        $t->string('batch', 32)->index();
+        $t->integer('task_id')->index();
+        $t->integer('prev_status')->nullable();
+        $t->integer('prev_assignee')->nullable();
+        $t->integer('prev_ball')->nullable();
+        $t->date('prev_start')->nullable();
+        $t->date('prev_due')->nullable();
+        $t->integer('admin_id');
+        $t->dateTime('created_at');
+        $t->dateTime('undone_at')->nullable();
+    });
+}
+/** Bug ή νέα προσφορά/δυνατότητα; Πρώτα ο τύπος/αιτία (σίγουρο), μετά λέξεις του τίτλου (πιθανό — το λέμε). */
+function cnp_desk_kind($typeId, $causeId, $isOffer, $title, $typeNames, $causeNames)
+{
+    $tn = mb_strtolower((string) ($typeNames[(int) $typeId] ?? ''));
+    $cn = mb_strtolower((string) ($causeNames[(int) $causeId] ?? ''));
+    if ($tn === 'bug') { return ['bug', 'Τύπος εργασίας: Bug']; }
+    if ($cn !== '' && (mb_strpos($cn, 'bug') !== false || mb_strpos($cn, 'βλάβη') !== false)) { return ['bug', 'Αιτία: ' . $causeNames[(int) $causeId]]; }
+    if ((int) $isOffer || mb_strpos($tn, 'νέα δυνατότητα') !== false) { return ['offer', (int) $isOffer ? 'Προσφορά' : 'Τύπος εργασίας: Νέα δυνατότητα']; }
+    $f = ' ' . cnp_fold_plain((string) $title) . ' ';
+    foreach (['bug', 'σφαλμα', 'error', 'λαθος', 'λαθη', 'λανθασμεν', 'δεν λειτουργ', 'δε λειτουργ', 'δεν δουλευ', 'δεν εμφανιζ', 'δεν εμφανιζονται', 'δεν ανοιγ',
+              'δεν τυπων', 'δεν περνα', 'δεν κατεβ', 'δεν ενημερων', 'δεν αποθηκ', 'δεν στελν', 'δεν συνδε', 'δεν φαιν', 'δεν βγαζ', 'δεν γινεται', 'δεν εκτελ',
+              'κολλα', 'κρασαρ', 'crash', ' down', 'πεσμεν', 'επεσε', 'βλαβη', 'not working', 'failed', 'αποτυχ', 'χαθηκ', 'απωλεια', 'διπλοεγγραφ', 'ασυμφωνια', 'διαφορα σε'] as $w) {
+        if (mb_strpos($f, cnp_fold_plain($w)) !== false) { return ['bug', 'Από τον τίτλο («' . trim($w) . '»)']; }
+    }
+    foreach (['προσφορ', 'quotation', 'quote', 'κοστολογ', 'κοστος για', 'τιμη για', 'τιμες για', 'νεα δυνατοτητα', 'νεο module', 'νεα λειτουργ', 'θα θελαμε',
+              'θα ηθελα', 'ενδιαφερ', 'αγορα ', 'επεκταση', 'αναβαθμιση πακετ', 'new feature', 'feature request', 'δημιουργια υπηρεσιας'] as $w) {
+        if (mb_strpos($f, cnp_fold_plain($w)) !== false) { return ['offer', 'Από τον τίτλο («' . trim($w) . '»)']; }
+    }
+    return ['', ''];
+}
+/** πεζά, χωρίς τόνους (ελληνικά) — για ταίριασμα λέξεων */
+function cnp_fold_plain($s)
+{
+    $s = mb_strtolower((string) $s, 'UTF-8');
+    return strtr($s, ['ά' => 'α', 'έ' => 'ε', 'ή' => 'η', 'ί' => 'ι', 'ϊ' => 'ι', 'ΐ' => 'ι', 'ό' => 'ο', 'ύ' => 'υ', 'ϋ' => 'υ', 'ΰ' => 'υ', 'ώ' => 'ω', 'ς' => 'σ']);
+}
 /** Βλέπει/χειρίζεται αυτό το ticket; Χωρίς ανάθεση → μόνο οι υπεύθυνοι. Με ανάθεση → υπεύθυνοι, πλήρης πρόσβαση, ο ίδιος. */
 function cnp_ticket_visible($adminId, $isFull, $flag, $ticketId = 0)
 {
@@ -5059,7 +5132,8 @@ function cnp_action_cap($action)
         $add('clients.offers|projects.portfolio.edit', ['project_from_offer']);
 
         /* ── ΥΠΟΣΤΗΡΙΞΗ ── */
-        $add('support.tickets', ['tickets', 'ticket', 'ticket_att', 'ticket_new_meta', 'ticket_client_find', 'tk_stats', 'tk_triage']);
+        $add('support.tickets', ['tickets', 'ticket', 'ticket_att', 'ticket_new_meta', 'ticket_client_find', 'tk_stats', 'tk_triage', 'desk']);
+        $add('support.tickets.edit', ['desk_fill', 'desk_undo', 'desk_apply']);   // προθάλαμος (12/12/2026) — μόνο υπεύθυνοι tickets, έλεγχος και μέσα
         $add('support.tickets.edit', ['ticket_new']);   // νέο ticket εκ μέρους πελάτη (11/12/2026)
         /* (05/11/2026) Ήταν ανοιχτά σε όλους, ενώ σερβίρουν δεδομένα tickets. Το ksearch δείχνει tickets μόνο με support.tickets. */
         $add('support.tickets', ['ai_suggest', 'ai_summary', 'mynext']);
@@ -18981,6 +19055,176 @@ case 'tk_triage':                        /* 🎯 ΠΡΟΤΑΣΕΙΣ ΕΞΥΠΗΡ
     out(['items' => $items, 'waitCust' => $waitCust, 'people' => $people, 'medLoad' => $medLoad, 'at' => date('Y-m-d H:i'),
         'start' => $d0, 'typ' => $typAll, 'admins' => $names, 'mgr' => $trMgr]);
     break;
+
+case 'desk':                             /* 📥 Προθάλαμος: τα «Προς ανάθεση» + ό,τι κρατά ο καθένας (tickets) */
+    if (!cnp_is_ticket_manager($adminId)) { fail('Ο προθάλαμος είναι για τους υπεύθυνους tickets', 403); }
+    $ds = cnp_desk_status();
+    $dkStat = Capsule::table('mod_cpm_statuses')->get(['id', 'title', 'phase', 'cust_wait', 'color', 'sort'])->keyBy('id')->all();
+    $dkTypes = Capsule::table('mod_cpm_task_types')->pluck('name', 'id')->all();
+    $dkCauses = Capsule::table('mod_cpm_ticket_cats')->where('kind', 'cause')->pluck('name', 'id')->all();
+    $dkOpen = array_values(array_filter(array_keys($dkStat), function ($i) use ($dkStat) { return in_array($dkStat[$i]->phase, ['wait', 'work', 'after'], true); }));
+    /* Όλες οι ΑΝΟΙΧΤΕΣ εργασίες ανοιχτών tickets (μία ανά ticket: η πιο πρόσφατη ανοιχτή). */
+    $dkRows = Capsule::table('mod_cpm_tasks as k')->join('tbltickets as t', 't.id', '=', 'k.ticketid')
+        ->leftJoin('mod_cpm_ticket_class as c', 'c.ticketid', '=', 'k.ticketid')
+        ->whereIn('k.status_id', $dkOpen ?: [0])->whereNotIn('t.status', ['Closed', 'Resolved', 'Cancelled'])->where('t.merged_ticket_id', 0)
+        ->orderBy('k.id')
+        ->get(['k.id', 'k.ticketid', 'k.status_id', 'k.assignee', 'k.action_user', 'k.due_date', 'k.priority', 'k.type_id', 'k.is_offer', 'k.offer_id',
+            't.tid', 't.title', 't.userid', 't.name', 't.date', 't.urgency', 'c.cause_id']);
+    $byTk = []; foreach ($dkRows as $x) { $byTk[(int) $x->ticketid] = $x; }
+    $running = Capsule::table('mod_cpm_timelogs')->where('running', 1)->pluck('admin_id', 'task_id')->all();
+    $prevOf = [];
+    if ($ds && Capsule::schema()->hasTable('mod_cpm_desk_log')) {
+        foreach (Capsule::table('mod_cpm_desk_log')->whereNull('undone_at')->orderBy('id')->get(['task_id', 'prev_assignee', 'prev_ball']) as $l) {
+            $prevOf[(int) $l->task_id] = (int) ($l->prev_ball ?: $l->prev_assignee);
+        }
+    }
+    $dkCl = [];
+    $cards = []; $fill = ['status' => [], 'holder' => []];
+    foreach ($byTk as $x) {
+        $uid = (int) $x->userid;
+        [$kind, $kindWhy] = cnp_desk_kind($x->type_id, $x->cause_id, $x->is_offer || $x->offer_id, $x->title, $dkTypes, $dkCauses);
+        $holder = (int) ($x->action_user ?: $x->assignee);   // ball-rule: ok
+        $st = $dkStat[(int) $x->status_id] ?? null;
+        $inDesk = $ds && (int) $x->status_id === $ds;
+        $cards[] = ['task' => (int) $x->id, 'ticket' => (int) $x->ticketid, 'tid' => (string) $x->tid,
+            'title' => html_entity_decode((string) $x->title, ENT_QUOTES, 'UTF-8'),
+            'client' => html_entity_decode($uid ? ($dkCl[$uid] ?? ($dkCl[$uid] = (string) clientLabel($uid))) : (trim((string) $x->name) ?: 'Χωρίς πελάτη'), ENT_QUOTES, 'UTF-8'),
+            'opened' => substr((string) $x->date, 0, 10), 'age' => (int) floor((time() - strtotime((string) $x->date)) / 86400),
+            'urg' => (string) $x->urgency, 'prio' => (int) $x->priority, 'due' => $x->due_date && strpos((string) $x->due_date, '0000') !== 0 ? (string) $x->due_date : null,
+            'st' => (int) $x->status_id, 'stTitle' => $st ? (string) $st->title : '', 'stColor' => $st ? (string) $st->color : '', 'custWait' => $st ? (int) $st->cust_wait : 0,
+            'phase' => $st ? (string) $st->phase : '', 'desk' => $inDesk, 'holder' => $inDesk ? 0 : $holder, 'prev' => $inDesk ? ($prevOf[(int) $x->id] ?? 0) : 0,
+            'kind' => $kind, 'kindWhy' => $kindWhy, 'timer' => isset($running[(int) $x->id]) ? (int) $running[(int) $x->id] : 0];
+        /* Προεπισκόπηση μεταφοράς: πόσα ανά κατάσταση και ανά άνθρωπο (ό,τι δεν είναι ήδη στον προθάλαμο). */
+        if (!$inDesk) {
+            $fill['status'][(int) $x->status_id] = ($fill['status'][(int) $x->status_id] ?? 0) + 1;
+            $hk = (int) $x->status_id . ':' . $holder;
+            $fill['holder'][$hk] = ($fill['holder'][$hk] ?? 0) + 1;
+        }
+    }
+    $sts = [];
+    foreach ($dkStat as $sx) {
+        if (!in_array($sx->phase, ['wait', 'work', 'after'], true) || (int) $sx->id === $ds) { continue; }
+        $sts[] = ['id' => (int) $sx->id, 'title' => (string) $sx->title, 'phase' => (string) $sx->phase, 'custWait' => (int) $sx->cust_wait, 'color' => (string) $sx->color,
+            'sort' => (int) $sx->sort, 'n' => (int) ($fill['status'][(int) $sx->id] ?? 0),
+            /* προεπιλογή: αναμονής/σε εξέλιξη — ΟΧΙ όσα περιμένουν πελάτη/αποδοχή προσφοράς ούτε έλεγχος/testing/τιμολόγηση */
+            'def' => ($sx->phase === 'work' || ($sx->phase === 'wait' && !(int) $sx->cust_wait && mb_stripos((string) $sx->title, 'προσφορ') === false)) ? 1 : 0];
+    }
+    usort($sts, function ($a, $b) { return $a['sort'] <=> $b['sort']; });
+    $admins = [];
+    foreach (Capsule::table('tbladmins')->where('disabled', 0)->whereNotIn('id', [1, 4])->orderBy('firstname')->get(['id']) as $ad) {
+        $admins[] = ['id' => (int) $ad->id, 'name' => (string) Db::adminName((int) $ad->id)];
+    }
+    /* Εργάσιμες (Δευ–Παρ χωρίς αργίες) για τον υπολογισμό παράδοσης στην οθόνη. */
+    $wd = []; $d = date('Y-m-d');
+    if (!\WHMCS\Module\Addon\CloudonProjects\Recurring::isWorkday($d) || (int) date('G') >= 16) { $d = \WHMCS\Module\Addon\CloudonProjects\Recurring::nextWorkday($d); }
+    for ($i = 0; $i < 45; $i++) { $wd[] = $d; $d = \WHMCS\Module\Addon\CloudonProjects\Recurring::nextWorkday($d); }
+    $lastBatch = null;
+    if (Capsule::schema()->hasTable('mod_cpm_desk_log')) {
+        $lb = Capsule::table('mod_cpm_desk_log')->where('batch', 'like', 'f%')->whereNull('undone_at')->orderBy('id', 'desc')->first(['batch', 'created_at', 'admin_id']);
+        if ($lb) {
+            $lastBatch = ['batch' => (string) $lb->batch, 'at' => (string) $lb->created_at, 'by' => Db::adminName((int) $lb->admin_id),
+                'n' => (int) Capsule::table('mod_cpm_desk_log')->where('batch', $lb->batch)->whereNull('undone_at')->count()];
+        }
+    }
+    out(['desk' => $ds, 'cards' => $cards, 'statuses' => $sts, 'fillHolder' => $fill['holder'], 'admins' => $admins,
+        'mgr' => array_map('intval', \WHMCS\Module\Addon\CloudonProjects\DayPlan::escalateTo()), 'workdays' => $wd,
+        'lastBatch' => $lastBatch, 'at' => date('Y-m-d H:i')]);
+
+case 'desk_fill':                        /* όλα τα tickets των επιλεγμένων καταστάσεων → «Προς ανάθεση», χωρίς άνθρωπο */
+    if (!cnp_is_ticket_manager($adminId)) { fail('Μόνο οι υπεύθυνοι tickets', 403); }
+    $stIn = array_values(array_unique(array_filter(array_map('intval', (array) ($in['statuses'] ?? [])))));
+    if (!$stIn) { fail('Διάλεξε από ποιες καταστάσεις θα μεταφερθούν'); }
+    $okSt = Capsule::table('mod_cpm_statuses')->whereIn('id', $stIn)->whereIn('phase', ['wait', 'work', 'after'])->pluck('id')->map(function ($x) { return (int) $x; })->all();
+    @set_time_limit(600);
+    $ds = cnp_desk_status(true);
+    $okSt = array_values(array_diff($okSt, [$ds]));
+    if (!$okSt) { fail('Καμία έγκυρη κατάσταση'); }
+    cnp_desk_log_table();
+    $batch = 'f' . date('ymdHis') . $adminId;
+    $running = Capsule::table('mod_cpm_timelogs')->where('running', 1)->pluck('admin_id', 'task_id')->all();
+    $moved = 0; $skipped = [];
+    $seen = [];
+    foreach (Capsule::table('mod_cpm_tasks as k')->join('tbltickets as t', 't.id', '=', 'k.ticketid')
+            ->whereIn('k.status_id', $okSt)->whereNotIn('t.status', ['Closed', 'Resolved', 'Cancelled'])->where('t.merged_ticket_id', 0)
+            ->orderBy('k.id', 'desc')->get(['k.*', 't.tid']) as $k) {
+        if (isset($seen[(int) $k->ticketid])) { continue; }
+        $seen[(int) $k->ticketid] = 1;
+        if (isset($running[(int) $k->id])) { $skipped[] = ['tid' => (string) $k->tid, 'why' => 'τρέχει χρόνος του ' . Db::adminName((int) $running[(int) $k->id])]; continue; }
+        Capsule::table('mod_cpm_desk_log')->insert(['batch' => $batch, 'task_id' => (int) $k->id, 'prev_status' => (int) $k->status_id,
+            'prev_assignee' => $k->assignee ? (int) $k->assignee : null, 'prev_ball' => $k->action_user ? (int) $k->action_user : null,
+            'prev_start' => $k->start_date ?: null, 'prev_due' => $k->due_date ?: null, 'admin_id' => $adminId, 'created_at' => date('Y-m-d H:i:s')]);
+        Capsule::table('mod_cpm_tasks')->where('id', $k->id)->update(['assignee' => null, 'action_user' => null, 'prev_status_id' => (int) $k->status_id]);
+        Db::syncTicketFlag((int) $k->id);
+        $was = (int) ($k->action_user ?: $k->assignee);   // ball-rule: ok (καταγραφή «ήταν σε»)
+        Db::moveTask((int) $k->id, $ds, $adminId);
+        Db::logActivity((int) $k->id, $adminId, 'assign', 'Στον προθάλαμο «Προς ανάθεση»' . ($was ? ' — ήταν σε ' . Db::adminName($was) : ''));
+        $moved++;
+    }
+    out(['ok' => true, 'moved' => $moved, 'skipped' => $skipped, 'batch' => $batch, 'desk' => $ds]);
+
+case 'desk_undo':                        /* αναίρεση μιας μεταφοράς: γυρνούν όσα είναι ΑΚΟΜΗ στον προθάλαμο */
+    if (!cnp_is_ticket_manager($adminId)) { fail('Μόνο οι υπεύθυνοι tickets', 403); }
+    $bt = preg_replace('/[^a-z0-9]/', '', (string) ($in['batch'] ?? ''));
+    if ($bt === '' || !Capsule::schema()->hasTable('mod_cpm_desk_log')) { fail('Δεν βρέθηκε η μεταφορά'); }
+    @set_time_limit(600);
+    $ds = cnp_desk_status();
+    $back = 0; $kept = 0;
+    foreach (Capsule::table('mod_cpm_desk_log')->where('batch', $bt)->whereNull('undone_at')->get() as $l) {
+        $t = Db::task((int) $l->task_id);
+        if ($t && (int) $t->status_id === $ds && !(int) $t->assignee && !(int) $t->action_user) {
+            Capsule::table('mod_cpm_tasks')->where('id', $t->id)->update(['assignee' => $l->prev_assignee ?: null, 'action_user' => $l->prev_ball ?: null]);
+            Db::syncTicketFlag((int) $t->id);
+            if ($l->prev_status && Db::status((int) $l->prev_status)) { Db::moveTask((int) $t->id, (int) $l->prev_status, $adminId); }
+            Db::logActivity((int) $t->id, $adminId, 'assign', 'Αναίρεση προθαλάμου — επέστρεψε εκεί που ήταν');
+            $back++;
+        } else { $kept++; }
+        Capsule::table('mod_cpm_desk_log')->where('id', $l->id)->update(['undone_at' => date('Y-m-d H:i:s')]);
+    }
+    out(['ok' => true, 'back' => $back, 'kept' => $kept]);
+
+case 'desk_apply':                       /* το ΣΧΕΔΙΟ του πίνακα: [{task, to (0 = πίσω στον προθάλαμο), due}] */
+    if (!cnp_is_ticket_manager($adminId)) { fail('Μόνο οι υπεύθυνοι tickets', 403); }
+    $mv = array_slice((array) ($in['moves'] ?? []), 0, 300);
+    if (!$mv) { fail('Το σχέδιο είναι άδειο'); }
+    @set_time_limit(600);
+    $ds = cnp_desk_status(true);
+    $toSt = cnp_desk_assigned_status();
+    $activeA = Capsule::table('tbladmins')->where('disabled', 0)->pluck('id')->map(function ($x) { return (int) $x; })->all();
+    $today = date('Y-m-d');
+    $d0 = $today;
+    if (!\WHMCS\Module\Addon\CloudonProjects\Recurring::isWorkday($d0) || (int) date('G') >= 16) { $d0 = \WHMCS\Module\Addon\CloudonProjects\Recurring::nextWorkday($d0); }
+    $done = []; $errs = [];
+    foreach ($mv as $m) {
+        $tid = (int) ($m['task'] ?? 0); $to = (int) ($m['to'] ?? 0);
+        $t = Db::task($tid);
+        if (!$t || !$t->ticketid) { $errs[] = ['task' => $tid, 'why' => 'δεν βρέθηκε']; continue; }
+        if (!empty($t->completed_at)) { $errs[] = ['task' => $tid, 'why' => 'έχει ολοκληρωθεί στο μεταξύ']; continue; }
+        if ($to) {
+            if (!in_array($to, $activeA, true)) { $errs[] = ['task' => $tid, 'why' => 'ο χειριστής δεν είναι ενεργός']; continue; }
+            $due = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) ($m['due'] ?? '')) && $m['due'] >= $today ? (string) $m['due'] : $d0;
+            $data = ['assignee' => $to, 'action_user' => $to, 'start_date' => $d0 <= $due ? $d0 : $due, 'due_date' => $due];
+            $changedA = (int) $t->assignee !== $to;
+            Db::saveTask($tid, $data, $adminId);
+            /* από τον προθάλαμο ή από το Backlog (ticket χωρίς άνθρωπο) → «Ανατέθηκε»· αλλού η κατάσταση μένει */
+            if ((int) $t->status_id === $ds || (int) $t->status_id === Db::firstStatusId()) { Db::moveTask($tid, $toSt, $adminId); }
+            Db::logActivity($tid, $adminId, 'assign', 'Ανάθεση από τον προθάλαμο σε ' . Db::adminName($to) . ' · παράδοση ' . date('d/m', strtotime($due)));
+            if ($changedA) { Notify::assigned($tid, $to, $adminId); }
+            \WHMCS\Module\Addon\CloudonProjects\Inbox::fromSave($t, $data, $adminId);
+        } else {
+            cnp_desk_log_table();
+            if ($ds && (int) $t->status_id !== $ds) {
+                Capsule::table('mod_cpm_desk_log')->insert(['batch' => 'm' . date('ymdHis') . $adminId, 'task_id' => $tid, 'prev_status' => (int) $t->status_id,
+                    'prev_assignee' => $t->assignee ? (int) $t->assignee : null, 'prev_ball' => $t->action_user ? (int) $t->action_user : null,
+                    'prev_start' => $t->start_date ?: null, 'prev_due' => $t->due_date ?: null, 'admin_id' => $adminId, 'created_at' => date('Y-m-d H:i:s')]);
+            }
+            Capsule::table('mod_cpm_tasks')->where('id', $tid)->update(['assignee' => null, 'action_user' => null]);
+            Db::syncTicketFlag($tid);
+            if ((int) $t->status_id !== $ds) { Db::moveTask($tid, $ds, $adminId); }
+            Db::logActivity($tid, $adminId, 'assign', 'Πίσω στον προθάλαμο «Προς ανάθεση»');
+        }
+        $done[] = $tid;
+    }
+    out(['ok' => true, 'done' => count($done), 'errors' => $errs]);
 
 case 'ticket_classify':                 // ο διαχειριστής/επικεφαλής ταξινομεί
     if (!cnp_can_classify_tickets($adminId, $FULL)) {
