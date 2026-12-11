@@ -2579,9 +2579,12 @@ class Db
         $s = self::status($t->status_id);
         $cur = (string) Capsule::table('tbltickets')->where('id', (int) $t->ticketid)->value('status');
         if (!$s || $cur === '') { return null; }
+        /* Customer-Reply ΜΕΝΕΙ (εκτός από κλείσιμο): ο πελάτης έγραψε τελευταίος — ακόμη κι αν η εργασία έμεινε
+           σε «Αναμονή από πελάτη», δεν του λέμε «περιμένουμε εσάς» (11/12/2026). Η απάντησή μας το αλλάζει. */
         if (!empty($s->is_done)) { $want = 'Closed'; }
+        elseif ($cur === 'Customer-Reply') { $want = 'Customer-Reply'; }
         elseif (!empty($s->cust_wait)) { $want = 'Answered'; }
-        else { $want = $cur === 'Customer-Reply' ? 'Customer-Reply' : 'In Progress'; }
+        else { $want = 'In Progress'; }
         if ($cur === $want) { return null; }
         $who = (string) (Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')
             ->where('setting', 'ticket_alias_admin')->value('value') ?: 'support');
