@@ -5030,7 +5030,7 @@ function cnp_action_cap($action)
         $add('support.tickets', ['ai_suggest', 'ai_summary', 'mynext']);
         $add('support.kb|support.tickets', ['ksearch']);
         $add('support.tickets.edit', ['ticket_reply', 'ticket_note', 'ticket_refer', 'ticket_classify',
-            'classify_suggest', 'ticket_update']);
+            'classify_suggest', 'ticket_update', 'ticket_reopen']);
         $add('support.kb', ['kb_list', 'kb_get', 'kb_match', 'kb_draft', 'kb_bulk']);
         $add('support.kb|support.tickets', ['kb_use']);
         $add('support.calllog', ['calllog']);
@@ -16402,6 +16402,43 @@ case 'ticket_update':
         if (function_exists('cnp_ai_ticket_close_task')) { cnp_ai_ticket_close_task($tid, (string) $upd['status']); }
     }
     out(['ok' => ($r['result'] ?? '') === 'success', 'msg' => $r['message'] ?? null]);
+
+case 'ticket_reopen':                    /* ↺ Ξανάνοιγμα ticket που έκλεισε κατά λάθος (11/12/2026).
+      ΜΟΝΟ οι υπεύθυνοι tickets (Project Managers + owner) ή Full. Ανοίγει ΚΑΙ η εργασία του
+      (εκεί που ήταν πριν κλείσει) — η κατάσταση του ticket ακολουθεί (Db::syncTicketFromTask).
+      Τίποτα δεν στέλνεται στον πελάτη από εδώ. */
+    $roId = (int) ($in['ticket'] ?? 0);
+    $roT = Capsule::table('tbltickets')->where('id', $roId)->first(['id', 'tid', 'status', 'flag']);
+    if (!$roT) { fail('ticket', 404); }
+    if (!$FULL && !cnp_is_ticket_manager($adminId)) {
+        fail('Το ξανάνοιγμα ticket το κάνουν μόνο οι υπεύθυνοι tickets', 403);
+    }
+    if (!in_array((string) $roT->status, ['Closed', 'Resolved'], true)) {
+        out(['ok' => true, 'same' => true, 'status' => (string) $roT->status]);
+    }
+    $roClosed = Db::closedStatusIds();
+    $roTasks = Capsule::table('mod_cpm_tasks')->where('ticketid', $roId)->get(['id', 'status_id', 'prev_status_id']);
+    $roOpened = [];
+    foreach ($roTasks as $rk) {
+        if (!in_array((int) $rk->status_id, $roClosed, true)) { continue; }
+        $back = ($rk->prev_status_id && Db::status($rk->prev_status_id) && !in_array((int) $rk->prev_status_id, $roClosed, true))
+            ? (int) $rk->prev_status_id : Db::firstStatusId();
+        Db::moveTask($rk->id, $back, $adminId, null);
+        Db::logActivity($rk->id, $adminId, 'status', 'Ξανάνοιξε μαζί με το ticket #' . $roT->tid . ' (είχε κλείσει κατά λάθος)');
+        $roOpened[] = (int) $rk->id;
+    }
+    $roNow = (string) Capsule::table('tbltickets')->where('id', $roId)->value('status');
+    if (in_array($roNow, ['Closed', 'Resolved'], true)) {
+        /* Χωρίς εργασία (ή ήταν ήδη ανοιχτή): ανοίγει απευθείας, με την ταυτότητα «Support Team». */
+        $roWho = (string) (Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')
+            ->where('setting', 'ticket_alias_admin')->value('value') ?: 'support');
+        $roR = localAPI('UpdateTicket', ['ticketid' => $roId, 'status' => 'In Progress'], $roWho);
+        if (($roR['result'] ?? '') !== 'success') { fail('Το WHMCS δεν άνοιξε το ticket: ' . ($roR['message'] ?? '')); }
+        try { WpTickets::pushState($roId); } catch (\Throwable $e) { }
+        $roNow = 'In Progress';
+    }
+    logActivity('CPM: ticket #' . $roT->tid . ' ξανάνοιξε από admin ' . $adminId . ($roOpened ? ' (εργασίες #' . implode(', #', $roOpened) . ')' : ''));
+    out(['ok' => true, 'status' => $roNow, 'tasks' => $roOpened]);
 
 case 'ticket_delete':
     /* ΟΡΙΣΤΙΚΗ ΔΙΑΓΡΑΦΗ ΑΙΤΗΜΑΤΟΣ.
