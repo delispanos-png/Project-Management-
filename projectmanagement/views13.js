@@ -66,7 +66,7 @@ function tksStyle() {
 .tkt-lvl{display:flex;align-items:center;gap:8px;margin:16px 2px 8px;font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
 .tkt-lvl:first-child{margin-top:2px}
 .tkt-lvl i{font-style:normal;font-size:11px;font-weight:700;padding:1px 8px;border-radius:10px;background:var(--line);color:var(--ink);letter-spacing:0}
-.tkt-it{display:grid;grid-template-columns:34px minmax(0,1fr) 250px;gap:14px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);
+.tkt-it{display:grid;grid-template-columns:38px minmax(0,1fr) 300px;gap:14px;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--line);
   border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer;transition:box-shadow .15s,border-color .15s}
 .tkt-it:hover{box-shadow:0 4px 16px rgba(0,60,120,.08);border-color:#0090dd66}
 .tkt-it.l4{opacity:.82}.tkt-it.l1{border-left-color:#e2515f}.tkt-it.l2{border-left-color:#e2a33c}.tkt-it.l3{border-left-color:#0090dd}
@@ -88,6 +88,19 @@ function tksStyle() {
 .tkt-alt{font-size:11.5px;background:#16a26a12;border-radius:8px;padding:6px 8px;color:var(--ink)}
 .tkt-alt b{color:#12804f}
 .tkt-side{position:sticky;top:12px}
+.tkt-it.sel{background:#0090dd08;box-shadow:inset 0 0 0 1px #0090dd55}
+.tkt-n{display:flex;flex-direction:column;align-items:center;gap:6px}
+.tkt-ck input{width:16px;height:16px;cursor:pointer;accent-color:#0090dd}
+.tkt-time{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--mut);margin-top:8px;padding-top:7px;border-top:1px dashed var(--line)}
+.tkt-time b{color:var(--ink)}
+.tkt-cur{font-size:11.5px;color:var(--mut)}.tkt-cur b{color:var(--ink)}
+.tkt-dlv{margin-top:3px;color:var(--ink)!important}
+.tkt-act{cursor:default}
+.tkt-ctl{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:6px;margin-top:2px}
+.tkt-ctl .inp{height:32px;font-size:12px;padding:4px 8px;min-width:0}
+.tkt-ctl .btn{grid-column:1 / 3}
+.tkt-ctl .btn[disabled]{opacity:.45;cursor:default}
+.tkt-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:3;background:var(--bg,#f5f7fb);padding:8px 0 10px}
 .tkt-pp{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:9px;align-items:center;padding:8px 6px;border-radius:9px;cursor:pointer}
 .tkt-pp:hover{background:var(--hover,rgba(0,0,0,.04))}.tkt-pp.on{background:#0090dd14;box-shadow:inset 0 0 0 1px #0090dd55}
 .tkt-pp .tkt-av{width:30px;height:30px;font-size:11px;background:var(--line);color:var(--ink)}
@@ -270,6 +283,7 @@ R.tkstats = async function () {
     tLoading = false;
     if (r.error) { $('#tksBody').innerHTML = `<div class="card"><div class="empty" style="padding:36px">${esc(r.error)}</div></div>`; return; }
     T = R.tkstats._T = r;
+    Object.keys(sel).forEach(k => { if (!T.items.some(i => i.id === +k)) { delete sel[k]; } });
     if (f.mode === 'triage') { paintBar(); paintTriage(); }
   };
   const TK_ICON = {nores: '🕑', reply: '💬', chase: '🔁', work: '🛠', fresh: '🆕', old: '🗄', sla: '⏱', pkg: '⭐', urg: '❗', prio: '🔺', due: '📅', idle: '💤', rep: '⟳', away: '🌴', nobody: '👤'};
@@ -278,9 +292,15 @@ R.tkstats = async function () {
   const waitTxt = h => h < 1 ? 'λίγα λεπτά' : h < 48 ? Math.round(h) + ' ώρ.' : Math.round(h / 24) + ' ημ.';
   const tItems = () => {
     const q = tksFold(f.q || '').trim().replace(/^#/, '');
-    return (T ? T.items : []).filter(i => (!f.dept || i.dept === f.dept) && (!f.tWho || i.who === f.tWho || i.alt === f.tWho)
-      && (!q || tksFold(i.title + ' ' + i.client + ' ' + i.tid + ' ' + (i.whoName || '')).includes(q)));
+    return (T ? T.items : []).filter(i => (!f.dept || i.dept === f.dept) && (!f.tWho || i.holder === f.tWho || i.sug === f.tWho)
+      && (!q || tksFold(i.title + ' ' + i.client + ' ' + i.tid + ' ' + (i.holderName || '') + ' ' + (i.sugName || '')).includes(q)));
   };
+  /* Επιλογές του υπεύθυνου ανά ticket (άνθρωπος/παράδοση/τσεκ) — μένουν μέχρι την ανάθεση, και σε ανανέωση. */
+  const sel = f.tSel = f.tSel || {};
+  const selOf = i => (sel[i.id] = sel[i.id] || {who: i.sug || i.holder || 0, due: i.sugDue || i.due || (T && T.start) || '', on: false});
+  const dd = d => d ? ['Κυρ', 'Δευ', 'Τρι', 'Τετ', 'Πεμ', 'Παρ', 'Σαβ'][new Date(d + 'T12:00').getDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7) : '—';
+  const effTxt = i => (i.eff >= 60 ? (Math.round(i.eff / 6) / 10).toString().replace('.', ',') + ' ώρ.' : i.eff + '΄') + (i.effSrc === 'est' ? ' (εκτίμηση εργασίας)' : i.effSrc === 'prod' ? ' (τυπικός χρόνος ' + (i.prod || 'προϊόντος') + ')' : ' (τυπικός χρόνος ticket)');
+  const changes = i => { const s9 = selOf(i); return !!s9.who && (s9.who !== i.holder || s9.due !== i.due); };
   const paintTriage = () => {
     if (!T) { loadT(); return; }
     const all = T.items, list = tItems();
@@ -288,50 +308,106 @@ R.tkstats = async function () {
     const cnt = fn => all.filter(fn).length;
     const tile = (n, l, sub, col, ic) => `<div class="su-stat"><div class="ic" style="background:${col}1a;color:${col}">${ic || I.ticket}</div><div><div class="n">${n}</div><div class="l">${l}${sub ? ` · <span>${sub}</span>` : ''}</div></div></div>`;
     const has = k => i => i.why.some(w => w.k === k);
-    const lv1 = cnt(i => lvlOf(i) === 1);
     const tiles = `<div class="cl-tiles">
       ${tile(all.length, 'περιμένουν εμάς', T.waitCust + ' στον πελάτη', TKS_NEW)}
-      ${tile(lv1, 'άμεσα', 'πρώτα αυτά', '#e2515f', I.flame || I.ticket)}
+      ${tile(cnt(i => lvlOf(i) === 1), 'άμεσα', 'πρώτα αυτά', '#e2515f')}
       ${tile(cnt(i => has('nores')(i) && lvlOf(i) < 4), 'χωρίς καμία απάντηση', cnt(i => lvlOf(i) === 4) + ' παλιές εκκρεμότητες χωριστά', '#c2701a', I.clock)}
-      ${tile(cnt(has('chase')), 'ο πελάτης ξαναέγραψε', 'χωρίς απάντησή μας', '#7b5cd6')}
-      ${tile(cnt(i => i.whoKind === 'suggest' || i.whoKind === 'busy'), 'θέλουν (νέο) άνθρωπο', cnt(i => i.whoKind === 'suggest') + ' χωρίς κανέναν', '#16a26a', I.users)}
+      ${tile(cnt(i => i.sug && i.sug !== i.holder), 'προτείνεται αλλαγή ανθρώπου', cnt(i => !i.holder) + ' χωρίς κανέναν · ' + cnt(i => i.whoKind === 'mgr') + ' σε υπεύθυνο', '#16a26a', I.users)}
+      ${tile(cnt(i => i.due && i.due < T.at.slice(0, 10)), 'εκπρόθεσμα', 'λήξη εργασίας πέρασε', '#7b5cd6')}
     </div>`;
-    const ini2 = nm => ini(nm || '?');
     const lim = 40 + f.tMore;
+    const opts = i => {
+      const s9 = selOf(i), ids = new Set();
+      const o = [];
+      if (i.cands.length) {
+        o.push(`<optgroup label="Προτάσεις (σειρά καταλληλότητας)">${i.cands.map((c, n) => { ids.add(c.id); return `<option value="${c.id}"${s9.who === c.id ? ' selected' : ''}>${n === 0 ? '★ ' : ''}${esc(c.name)} · έως ${dd(c.due)}</option>`; }).join('')}</optgroup>`);
+      }
+      if (i.holder && !ids.has(i.holder)) { ids.add(i.holder); o.push(`<option value="${i.holder}"${s9.who === i.holder ? ' selected' : ''}>${esc(i.holderName)} (το κρατά τώρα)</option>`); }
+      o.push(`<optgroup label="Όλοι">${T.admins.filter(a => !ids.has(a.id)).map(a => `<option value="${a.id}"${s9.who === a.id ? ' selected' : ''}>${esc(a.name)}${T.mgr.includes(a.id) ? ' (υπεύθυνος)' : ''}</option>`).join('')}</optgroup>`);
+      return (s9.who ? '' : '<option value="0">— διάλεξε —</option>') + o.join('');
+    };
     let html = '', lastL = 0, shown = 0;
     for (const [ix, i] of list.entries()) {
       if (shown >= lim) { break; }
       const L = lvlOf(i);
       if (L !== lastL) { html += `<div class="tkt-lvl">${LVL[L][0]} <i>${list.filter(x => lvlOf(x) === L).length}</i><span style="font-weight:600;text-transform:none;letter-spacing:0">${LVL[L][1]}</span></div>`; lastL = L; }
       shown++;
+      const s9 = selOf(i);
       const why = i.why.slice().sort((a, b) => b.p - a.p);
-      const who = i.who ? `<div class="tkt-p"><div class="tkt-av${i.whoKind === 'suggest' ? ' sug' : ''}">${esc(ini2(i.whoName))}</div><div style="min-width:0">
-          <span class="tkt-tag">${i.whoKind === 'suggest' ? 'Πρόταση: να το πάρει' : 'Το κρατά'}</span><b>${esc(i.whoName)}</b><small>${esc(i.whyWho)}</small></div></div>`
-        : `<div class="tkt-p"><div class="tkt-av none">?</div><div><span class="tkt-tag">Κανείς διαθέσιμος</span><small>δεν βρέθηκε κάποιος με σχέση με τον πελάτη/προϊόν</small></div></div>`;
-      const alt = i.alt ? `<div class="tkt-alt">↪ Ή να το πάρει <b>${esc(i.altName)}</b> — ${esc(i.altWhy)}</div>` : '';
-      html += `<div class="tkt-it l${L}" data-tko="${i.id}" title="Άνοιγμα ticket #${esc(i.tid)}">
-        <div class="tkt-n">${ix + 1}</div>
-        <div style="min-width:0"><div class="tkt-t">${esc(i.title)}</div>
+      const late = i.due && i.due < T.at.slice(0, 10);
+      const sugIsHolder = i.sug && i.sug === i.holder;
+      const cur = i.holder ? `<div class="tkt-cur"><span class="tkt-tag">Το κρατά τώρα</span> <b>${esc(i.holderName)}</b>${T.mgr.includes(i.holder) ? ' <span class="tkp-flag none">υπεύθυνος</span>' : ''}${i.holderDue && !sugIsHolder ? ` · θα το παρέδιδε ~${dd(i.holderDue)}` : ''}</div>`
+        : `<div class="tkt-cur"><span class="tkt-tag">Το κρατά τώρα</span> <b style="color:#c0392b">κανείς</b></div>`;
+      const prop = i.sug ? `<div class="tkt-p"><div class="tkt-av${sugIsHolder ? '' : ' sug'}">${esc(ini(i.sugName))}</div><div style="min-width:0">
+            <span class="tkt-tag">${sugIsHolder ? 'Πρόταση: να μείνει' : 'Πρόταση: να το πάρει'}</span><b>${esc(i.sugName)}</b>
+            <small>${esc(sugIsHolder ? i.whyWho.replace(/^Το κρατά ήδη · /, '') : ((i.cands[0] && i.cands[0].id === i.sug) ? i.cands[0].why : i.whyWho))}</small>
+            <small class="tkt-dlv">📦 Παράδοση στον πελάτη: <b>${dd(i.sugDue)}</b></small></div></div>`
+        : `<div class="tkt-p"><div class="tkt-av none">?</div><div><span class="tkt-tag">Χωρίς πρόταση</span><small>κανείς διαθέσιμος με σχέση — διάλεξε εσύ</small></div></div>`;
+      html += `<div class="tkt-it l${L}${s9.on ? ' sel' : ''}" data-tko="${i.id}">
+        <div class="tkt-n"><label class="tkt-ck" title="Επιλογή για μαζική ανάθεση"><input type="checkbox" data-tsel="${i.id}"${s9.on ? ' checked' : ''}></label>${ix + 1}</div>
+        <div style="min-width:0"><div class="tkt-t" title="Άνοιγμα ticket #${esc(i.tid)}">${esc(i.title)}</div>
           <div class="tkt-m"><b style="color:var(--ink)">${esc(i.client)}</b><span>#${esc(i.tid)}</span>${i.pkg ? `<span class="tkp-flag pkg">${esc(i.pkg)}</span>` : ''}
-            ${i.prod || i.area ? `<span class="tkp-chip">${esc(i.prod || i.area)}</span>` : ''}${i.taskSt ? `<span>· εργασία: ${esc(i.taskSt)}</span>` : '<span>· χωρίς εργασία</span>'}
+            ${i.prod || i.area ? `<span class="tkp-chip">${esc(i.prod || i.area)}</span>` : ''}${i.taskSt ? `<span>· εργασία: ${esc(i.taskSt)}</span>` : ''}
             <span>· περιμένει ${waitTxt(i.waitH)}</span></div>
-          <ul class="tkt-why">${why.map(w => `<li class="k-${w.k}"><span aria-hidden="true">${TK_ICON[w.k] || '•'}</span>${esc(w.t)}</li>`).join('')}</ul></div>
-        <div class="tkt-who">${who}${alt}</div>
+          <ul class="tkt-why">${why.map(w => `<li class="k-${w.k}"><span aria-hidden="true">${TK_ICON[w.k] || '•'}</span>${esc(w.t)}</li>`).join('')}</ul>
+          <div class="tkt-time"><span>⏱ Θέλει ~${esc(effTxt(i))}</span><span>📅 Λήξη τώρα: <b${late ? ' style="color:#c0392b"' : ''}>${i.due ? dd(i.due) + (late ? ' · εκπρόθεσμη' : '') : 'καμία'}</b></span></div></div>
+        <div class="tkt-who tkt-act">${cur}${prop}${i.note ? `<div class="tkt-alt">↪ ${esc(i.note)}</div>` : ''}
+          <div class="tkt-ctl">
+            <select class="inp tkt-sw" data-tw="${i.id}" aria-label="Σε ποιον">${opts(i)}</select>
+            <input type="date" class="inp tkt-sd" data-td="${i.id}" value="${esc(s9.due)}" min="${esc(T.at.slice(0, 10))}" aria-label="Παράδοση στον πελάτη" title="Παράδοση στον πελάτη (λήξη εργασίας)">
+            <button class="btn btn-p btn-sm" data-tgo="${i.id}"${changes(i) ? '' : ' disabled'}>${s9.who && s9.who === i.holder ? 'Ορισμός' : 'Ανάθεση'}</button>
+          </div></div>
       </div>`;
     }
     if (!list.length) { html = `<div class="empty" style="padding:36px">${all.length ? 'Κανένα ticket με αυτά τα φίλτρα.' : '✓ Κανένα ticket δεν περιμένει εμάς — όλα είναι στον πελάτη ή κλειστά.'}</div>`; }
     if (list.length > shown) { html += `<button class="btn btn-o btn-sm" id="tktMore" style="margin-top:6px">Δείξε κι άλλα (${list.length - shown})</button>`; }
-    const mx = Math.max(1, ...T.people.map(p => p.load));
+    const nSel = all.filter(i => selOf(i).on).length;
+    const nChg = list.filter(i => i.sug && i.sug !== i.holder).length;
+    const bar = `<div class="tkt-bulk">
+      <button class="fchip" data-tbulk="sug" title="Τσεκάρει όσα η πρόταση αλλάζει άνθρωπο (στη λίστα που βλέπεις)">☑ Όσα προτείνεται αλλαγή (${nChg})</button>
+      <button class="fchip" data-tbulk="none"${nSel ? '' : ' disabled'}>Καμία επιλογή</button>
+      <span class="fbar-sp"></span>
+      <span class="mut" style="font-size:12px">${nSel ? '<b style="color:var(--ink)">' + nSel + '</b> επιλεγμένα' : 'τσέκαρε tickets για μαζική ανάθεση'}</span>
+      <button class="btn btn-p btn-sm" data-tbulk="go"${nSel ? '' : ' disabled'}>Ανάθεση επιλεγμένων…</button></div>`;
+    const hot = p => p.urg > 2 * p.hd;
     const side = `<div class="tks-card tkt-side"><div class="tks-h"><b>Ποιος παίρνει τι</b><span class="mut">κλικ = μόνο τα δικά του</span></div>
-      ${T.people.map(p => `<div class="tkt-pp${f.tWho === p.id ? ' on' : ''}" data-twho="${p.id}" title="${p.load} ανοιχτές εργασίες · ${p.over} εκπρόθεσμες · ${p.handled} εργασίες tickets στο εξάμηνο">
-        <div class="tkt-av">${esc(ini2(p.name))}</div>
-        <div style="min-width:0"><b>${esc(p.name)}${p.away ? ' · 🌴 άδεια' : ''}</b><small>${p.load} ανοιχτές${p.over ? ' · ' + p.over + ' εκπρόθεσμες' : ''}</small>
-          <div class="tkt-ld"><i class="${p.load > 2 * (T.medLoad || 1) ? 'hot' : ''}" style="width:${Math.max(3, p.load / mx * 100).toFixed(0)}%"></i></div></div>
-        <div class="tkt-cnt">${p.next}<small>εδώ</small></div></div>`).join('')}
-      <div class="tks-note" style="margin-top:8px">«εδώ» = πόσα από τη λίστα είναι ή προτείνονται σε αυτόν. Μπάρα = ανοιχτές εργασίες (κόκκινη: πάνω από το διπλάσιο του μέσου όρου ομάδας, ${T.medLoad}).</div></div>`;
-    $('#tksBody').innerHTML = tiles + `<div class="tkp-legend" style="margin:2px 0 10px">Σειρά = πόση ώρα περιμένει ο πελάτης, αν δεν πήρε καμία απάντηση ή ξαναέγραψε, SLA/πακέτο, επείγον, προτεραιότητα και λήξη εργασίας, ακινησία, επανάληψη.
-      <b>Ποιος</b> = όποιος κρατά τη μπάλα· αν κανείς ή έχει άδεια, όποιος έχει δουλέψει τον ίδιο πελάτη/προϊόν με τον μικρότερο φόρτο. Είναι πρόταση — κλικ ανοίγει το ticket.</div>
-      <div class="tkt-wrap"><div>${html}</div>${side}</div>`;
+      ${T.people.map(p => `<div class="tkt-pp${f.tWho === p.id ? ' on' : ''}" data-twho="${p.id}" title="${p.load} ανοιχτές εργασίες · ~${p.hrs} ώρ. συνολικά · ~${p.urg} ώρ. επείγοντα · ${p.hd} ωφέλιμες ώρες/ημέρα">
+        <div class="tkt-av">${esc(ini(p.name))}</div>
+        <div style="min-width:0"><b>${esc(p.name)}${p.away ? ' · 🌴 άδεια' : ''}</b><small>~${Math.round(p.urg)} ώρ. επείγοντα · ελεύθερος από ${dd(p.free)}</small>
+          <div class="tkt-ld"><i class="${hot(p) ? 'hot' : ''}" style="width:${Math.max(3, Math.min(100, p.urg / (5 * p.hd) * 100)).toFixed(0)}%"></i></div></div>
+        <div class="tkt-cnt">${p.next}<small>+${String(p.planH).replace('.', ',')} ώρ.</small></div></div>`).join('')}
+      <div class="tks-note" style="margin-top:8px">Μπάρα = επείγουσα δουλειά (εκπρόθεσμα, λήξη σε 2 εργάσιμες, Επείγουσα+) σε σχέση με μία εβδομάδα του· κόκκινη πάνω από 2 ημέρες.
+        Δεξιά = πόσα tickets της λίστας προτείνονται σε αυτόν και πόσες ώρες προσθέτουν. Ο Ντελής και η Ευστρατιάδου δεν προτείνονται.</div></div>`;
+    $('#tksBody').innerHTML = tiles + `<div class="tkp-legend" style="margin:2px 0 10px"><b>Σειρά</b> = πόση ώρα περιμένει ο πελάτης, αν δεν πήρε απάντηση ή ξαναέγραψε, SLA/πακέτο, επείγον, προτεραιότητα, λήξη, ακινησία, επανάληψη.
+      <b>Πρόταση</b> = όποιος έχει δουλέψει τον πελάτη/προϊόν και το <b>παραδίδει νωρίτερα</b> με όσα έχει ήδη μπροστά του (κάθε πρόταση γεμίζει το πρόγραμμά του — η σειρά μετράει).
+      Χρόνος ticket = εκτίμηση της εργασίας, αλλιώς τυπικός χρόνος παρόμοιων tickets (${T.typ}΄). <b>Αποφασίζετε εσείς</b> — η ανάθεση δίνει εργασία + μπάλα, έναρξη ${dd(T.start)} και λήξη = παράδοση.</div>
+      <div class="tkt-wrap"><div>${bar}${html}</div>${side}</div>`;
+  };
+  /* Ανάθεση: ΙΔΙΟΣ δρόμος με την καρτέλα (save_task) — ανάθεση + μπάλα + έναρξη/λήξη, με τις ειδοποιήσεις της.
+     force: η επικάλυψη με άλλες εργασίες του είναι ήδη μέσα στον υπολογισμό της παράδοσης. */
+  const assignOne = async i => {
+    const s9 = selOf(i);
+    const due = s9.due || T.start, start = T.start <= due ? T.start : due;
+    const body = {task: i.task, assignee: s9.who, ball: s9.who, start, due, force: 1};
+    return api('save_task', body);
+  };
+  const nameOf = id => (T.admins.find(a => a.id === +id) || {}).name || '';
+  const doAssign = async ids => {
+    const items = T.items.filter(i => ids.includes(i.id));
+    const bad = items.filter(i => !selOf(i).who || !i.task);
+    if (bad.length) { toast('Διάλεξε άνθρωπο για: #' + bad.map(i => i.tid).join(', #'), true); return; }
+    const lines = items.map(i => `#${i.tid} ${i.title.slice(0, 48)}\n     → ${nameOf(selOf(i).who)} · παράδοση ${dd(selOf(i).due)}${i.holder && i.holder !== selOf(i).who ? ' (από ' + i.holderName + ')' : ''}`).join('\n');
+    const ok = await window.CNP.cnpDialog({title: items.length === 1 ? 'Ανάθεση ticket' : 'Ανάθεση ' + items.length + ' tickets',
+      body: lines + '\n\nΟ καθένας θα πάρει την εργασία και τη μπάλα, με λήξη την ημερομηνία παράδοσης, και θα ειδοποιηθεί.', ok: 'Ανάθεση'});
+    if (!ok) { return; }
+    let okN = 0; const errs = [];
+    for (const i of items) {
+      try { const r = await assignOne(i); if (r && r.error) { errs.push('#' + i.tid + ': ' + r.error); } else { okN++; delete sel[i.id]; } }
+      catch (e) { errs.push('#' + i.tid + ': ' + e.message); }
+    }
+    if (errs.length) { await window.CNP.cnpDialog({title: okN + ' έγιναν · ' + errs.length + ' δεν έγιναν', body: errs.join('\n'), cancel: null, ok: 'Εντάξει'}); }
+    else { toast(okN === 1 ? 'Ανατέθηκε' : 'Ανατέθηκαν ' + okN + ' tickets'); }
+    await loadT(true);
   };
 
   /* ═══ 🔥 ΠΙΕΣΗ ΠΕΛΑΤΩΝ (11/12/2026) ═══
@@ -540,6 +616,16 @@ R.tkstats = async function () {
   /* ένα σημείο για τα κλικ (delegation) — η οθόνη ξαναζωγραφίζεται χωρίς να χάνει τίποτα */
   c.onclick = e => {
     const md = e.target.closest('[data-mode]'); if (md) { f.mode = md.dataset.mode; if (f.mode === 'triage') { f.dept = ''; } paint(); return; }
+    const tg = e.target.closest('[data-tgo]'); if (tg) { doAssign([+tg.dataset.tgo]); return; }
+    const tb = e.target.closest('[data-tbulk]');
+    if (tb) {
+      const k = tb.dataset.tbulk;
+      if (k === 'sug') { tItems().forEach(i => { if (i.sug && i.sug !== i.holder) { const s9 = selOf(i); s9.on = true; s9.who = i.sug; s9.due = i.sugDue || s9.due; } }); paintTriage(); }
+      if (k === 'none') { Object.values(sel).forEach(x => { x.on = false; }); paintTriage(); }
+      if (k === 'go') { doAssign(T.items.filter(i => selOf(i).on).map(i => i.id)); }
+      return;
+    }
+    if (e.target.closest('.tkt-act, .tkt-ck, [data-tsel]')) { return; }
     const tko = e.target.closest('[data-tko]'); if (tko) { e.stopPropagation(); window.CNP.openTicketQuick(+tko.dataset.tko); return; }
     const pcl = e.target.closest('[data-pcl]'); if (pcl) { f.open = f.open === pcl.dataset.pcl ? '' : pcl.dataset.pcl; paintBody(); return; }
     if (e.target.closest('[data-pall]')) { f.pAll = 1; paintBody(); return; }
@@ -557,8 +643,9 @@ R.tkstats = async function () {
     if (e.target.closest('#tksCsv')) {
       const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
       if (f.mode === 'triage') {
-        const csv = [['Σειρά', 'Επίπεδο', 'Ticket', 'Τίτλος', 'Πελάτης', 'Περιμένει (ώρες)', 'Εργασία', 'Το κρατά / Πρόταση', 'Γιατί αυτός', 'Εναλλακτικά', 'Λόγοι', 'Βαθμός']]
-          .concat(tItems().map((i, n) => [n + 1, LVL[lvlOf(i)][0].replace('⚡ ', ''), i.tid, i.title, i.client, i.waitH, i.taskSt, i.whoName, i.whyWho, i.altName, i.why.map(w => w.t).join(' | '), i.score]))
+        const csv = [['Σειρά', 'Επίπεδο', 'Ticket', 'Τίτλος', 'Πελάτης', 'Περιμένει (ώρες)', 'Εργασία', 'Χρόνος (λεπτά)', 'Λήξη τώρα', 'Το κρατά', 'Πρόταση', 'Παράδοση στον πελάτη', 'Γιατί', 'Λόγοι σειράς', 'Βαθμός']]
+          .concat(tItems().map((i, n) => [n + 1, LVL[lvlOf(i)][0].replace(/^[^\p{L}]+/u, ''), i.tid, i.title, i.client, i.waitH, i.taskSt, i.eff, i.due || '', i.holderName, i.sugName, i.sugDue || '',
+            i.note || ((i.cands[0] && i.cands[0].id === i.sug) ? i.cands[0].why : i.whyWho), i.why.map(w => w.t).join(' | '), i.score]))
           .map(l => l.map(q).join(';')).join('\r\n');
         const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'}));
         a.download = 'protaseis-tickets-' + T.at.slice(0, 10) + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -584,6 +671,13 @@ R.tkstats = async function () {
   };
   c.onchange = async e => {
     const el = e.target;
+    if (el.dataset.tsel) { const i = T.items.find(x => x.id === +el.dataset.tsel); if (i) { selOf(i).on = el.checked; paintTriage(); } return; }
+    if (el.dataset.tw) {
+      const i = T.items.find(x => x.id === +el.dataset.tw);
+      if (i) { const s9 = selOf(i); s9.who = +el.value; const cc = i.cands.find(x => x.id === s9.who); if (cc) { s9.due = cc.due; } else if (s9.who === i.holder && i.holderDue) { s9.due = i.holderDue; } s9.on = s9.on || changes(i); paintTriage(); }
+      return;
+    }
+    if (el.dataset.td) { const i = T.items.find(x => x.id === +el.dataset.td); if (i) { selOf(i).due = el.value; paintTriage(); } return; }
     if (el.dataset.fk === 'range') { f.range = el.value; if (f.range === 'custom') { const [a, b] = span(); f.from = f.from || a; f.to = f.to || b; } f.pick = {}; paint(); await load(); paint(); return; }
     if (el.dataset.tk === 'from' || el.dataset.tk === 'to') { f[el.dataset.tk] = el.value; f.pick = {}; await load(); paint(); return; }
     if (el.dataset.fk === 'ch' || el.dataset.fk === 'dept') { f[el.dataset.fk] = el.value; f.more = 0; paint(); }

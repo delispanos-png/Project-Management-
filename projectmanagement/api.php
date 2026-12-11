@@ -18741,21 +18741,63 @@ case 'tk_triage':                        /* 🎯 ΠΡΟΤΑΣΕΙΣ ΕΞΥΠΗΡ
             }
         }
     }
-    /* Φόρτος = ανοιχτές εργασίες που ΚΡΑΤΑ ο καθένας (μπάλα, αλλιώς ανάθεση — ball-rule). */
-    $trLoad = []; $trOver = [];
+    /* ── ΧΡΟΝΟΣ (12/12/2026) ──────────────────────────────────────────────────────────────
+       Εκτιμήσεις γράφονται σπάνια (5 στις 322 ανοιχτές), άρα ο χρόνος ενός ticket = η εκτίμηση της εργασίας
+       αν υπάρχει, αλλιώς ο ΔΙΑΜΕΣΟΣ πραγματικός χρόνος κλεισμένων tickets του ίδιου προϊόντος (≥ 3 δείγματα),
+       αλλιώς όλων των tickets — ποτέ κάτω από 30΄. Η οθόνη το γράφει πάντα ως «εκτίμηση». */
+    $trMed = function (array $v) { sort($v); return $v ? $v[(int) floor(count($v) / 2)] : 0; };
+    $spentAll = []; $sampP = []; $sampAll = [];
+    foreach (Capsule::table('mod_cpm_tasks as k')->join('mod_cpm_timelogs as l', 'l.task_id', '=', 'k.id')
+            ->whereNotNull('k.ticketid')->whereNotNull('k.completed_at')->where('k.created_at', '>=', date('Y-m-d', strtotime('-180 days')))
+            ->groupBy('k.id', 'k.product_id')->select('k.id', 'k.product_id', Capsule::raw('SUM(l.minutes) AS m'))->get() as $x) {
+        if ((int) $x->m <= 0) { continue; }
+        $sampAll[] = (int) $x->m; if ((int) $x->product_id) { $sampP[(int) $x->product_id][] = (int) $x->m; }
+    }
+    $typAll = max(30, (int) $trMed($sampAll));
+    $typOf = function ($pid) use ($sampP, $trMed, $typAll) { return ($pid && count($sampP[$pid] ?? []) >= 3) ? max(30, (int) $trMed($sampP[$pid])) : $typAll; };
+    /* Φόρτος = ανοιχτές εργασίες που ΚΡΑΤΑ ο καθένας (μπάλα, αλλιώς ανάθεση — ball-rule), σε ΩΡΕΣ:
+       υπόλοιπο εκτίμησης, αλλιώς τυπικός χρόνος ticket / 1,5 ώρα για άλλη εργασία.
+       «Μπροστά του» (urgent) = εκπρόθεσμες, λήξη ως 2 εργάσιμες, ή προτεραιότητα Επείγουσα+. */
+    $trLoad = []; $trOver = []; $trHrs = []; $trUrg = [];
     $openSt = Db::statusIds(['wait', 'work', 'after']);
-    foreach (Capsule::table('mod_cpm_tasks')->whereIn('status_id', $openSt)->get(['assignee', 'action_user', 'due_date']) as $k) {
+    $openTasks = Capsule::table('mod_cpm_tasks')->whereIn('status_id', $openSt)
+        ->get(['id', 'assignee', 'action_user', 'due_date', 'priority', 'estimate_minutes', 'ticketid', 'product_id']);
+    $spentOf = [];
+    foreach (array_chunk($openTasks->pluck('id')->all(), 500) as $ch) {
+        foreach (Capsule::table('mod_cpm_timelogs')->whereIn('task_id', $ch)->groupBy('task_id')
+                ->select('task_id', Capsule::raw('SUM(minutes) AS m'))->get() as $x) { $spentOf[(int) $x->task_id] = (int) $x->m; }
+    }
+    $soon = date('Y-m-d', strtotime('+2 weekdays'));
+    foreach ($openTasks as $k) {
         $h = (int) ($k->action_user ?: $k->assignee);   // ball-rule: ok (μέτρηση φόρτου ανά κάτοχο)
         if (!$h) { continue; }
         $trLoad[$h] = ($trLoad[$h] ?? 0) + 1;
-        if ($k->due_date && (string) $k->due_date < date('Y-m-d')) { $trOver[$h] = ($trOver[$h] ?? 0) + 1; }
+        $isOver = $k->due_date && (string) $k->due_date < date('Y-m-d');
+        if ($isOver) { $trOver[$h] = ($trOver[$h] ?? 0) + 1; }
+        $sp = $spentOf[(int) $k->id] ?? 0;
+        $rem = (int) $k->estimate_minutes > 0 ? max(15, (int) $k->estimate_minutes - $sp)
+            : max(15, ($k->ticketid ? $typOf((int) $k->product_id) : 90) - $sp);
+        $trHrs[$h] = ($trHrs[$h] ?? 0) + $rem / 60;
+        if ($isOver || ($k->due_date && (string) $k->due_date <= $soon) || (int) $k->priority >= 3) { $trUrg[$h] = ($trUrg[$h] ?? 0) + $rem / 60; }
     }
+    $trHd = [];
+    foreach (Capsule::table('mod_cpm_agents')->get(['admin_id', 'hours_day']) as $ag) { $trHd[(int) $ag->admin_id] = max(1.0, (float) $ag->hours_day); }
+    $hdOf = function ($a) use ($trHd) { return $trHd[$a] ?? 6.0; };
     $trAway = Db::awayOn(date('Y-m-d'));
-    $trPeople = array_values(array_filter($trActive, function ($a) use ($hand) { return ($hand[$a] ?? 0) > 0; }));
+    /* Ο Ντελής και η Ευστρατιάδου (ομάδα «Manager») ΑΠΟΦΑΣΙΖΟΥΝ — δεν προτείνονται ποτέ (απόφαση 12/12/2026).
+       Οι αναθέσεις από αυτή την οθόνη τις κάνουν οι υπεύθυνοι tickets (Βακρινός, Δημητρόπουλος, Ευστρατιάδου, Ντελής). */
+    $trMgr = array_map('intval', \WHMCS\Module\Addon\CloudonProjects\DayPlan::escalateTo());
+    $trPeople = array_values(array_filter($trActive, function ($a) use ($hand, $trMgr) { return ($hand[$a] ?? 0) > 0 && !in_array($a, $trMgr, true); }));
     $loads = array_map(function ($a) use ($trLoad) { return $trLoad[$a] ?? 0; }, $trPeople);
     sort($loads);
     $medLoad = $loads ? $loads[(int) floor(count($loads) / 2)] : 0;
     $nm = function ($a) { return $a ? (string) Db::adminName($a) : ''; };
+    /* Εργάσιμες: Δευ–Παρ χωρίς αργίες. Ξεκινάμε σήμερα αν είναι εργάσιμη και πριν τις 16:00. */
+    $isWd = function ($d) { return \WHMCS\Module\Addon\CloudonProjects\Recurring::isWorkday($d); };
+    $d0 = date('Y-m-d');
+    if (!$isWd($d0) || (int) date('G') >= 16) { $d0 = \WHMCS\Module\Addon\CloudonProjects\Recurring::nextWorkday($d0); }
+    $addWd = function ($d, $n) use ($isWd) { for ($i = 0; $i < $n; $i++) { $d = date('Y-m-d', strtotime($d . ' +1 day')); for ($j = 0; $j < 20 && !$isWd($d); $j++) { $d = date('Y-m-d', strtotime($d . ' +1 day')); } } return $d; };
+    $wdBetween = function ($a, $b) use ($isWd) { if ($b <= $a) { return 0; } $n = 0; for ($d = $a; $d < $b && $n < 400; $d = date('Y-m-d', strtotime($d . ' +1 day'))) { if ($isWd($d)) { $n++; } } return $n; };
     /* Επαναλήψεις: ίδιος πελάτης, κοινή ουσιαστική λέξη τίτλου με ticket των τελευταίων 90 ημερών. */
     $trPast = [];
     if ($trCids) {
@@ -18766,7 +18808,7 @@ case 'tk_triage':                        /* 🎯 ΠΡΟΤΑΣΕΙΣ ΕΞΥΠΗΡ
     }
     $trNoise = array_flip(['server', 'down', 'θεμα', 'αιτημα', 'προβλημα', 'ερωτηση', 'βοηθεια', 'request', 'issue', 'support']);
     $trCl = [];
-    $items = []; $waitCust = 0;
+    $items = []; $waitCust = 0; $ctx = [];
     foreach ($trT as $t) {
         $id = (int) $t->id; $uid = (int) $t->userid;
         $k = $trTask[$id] ?? null;
@@ -18820,84 +18862,124 @@ case 'tk_triage':                        /* 🎯 ΠΡΟΤΑΣΕΙΣ ΕΞΥΠΗΡ
         $rep = 0;
         if ($uid && $wt) { foreach ($trPast[$uid] ?? [] as $pid => $pw) { if ($pid !== $id && array_intersect($wt, $pw)) { $rep++; } } }
         if ($rep) { $add(min(16, 6 * $rep), 'Το έχει ξαναρωτήσει (' . $rep . ' ' . ($rep === 1 ? 'παρόμοιο ticket' : 'παρόμοια tickets') . ' σε 90 ημέρες)', 'rep'); }
-        /* ΠΟΙΟΣ */
         $holder = $k ? (int) ($k->action_user ?: $k->assignee) : 0;   // ball-rule: ok
         if (!$holder && (int) $t->flag) { $holder = (int) $t->flag; }
         $c = $trCls[$id] ?? null;
         $prodId = (int) (($c->product_id ?? 0) ?: ($k->product_id ?? 0));
         $areaId = (int) ($c->area_id ?? 0);
-        $fit = function ($a) use ($uid, $prodId, $areaId, $byCl, $byPr, $byAr) {
-            return 3 * ($byCl[$uid][$a] ?? 0) + 2 * ($byPr[$prodId][$a] ?? 0) + 2 * ($byAr[$areaId][$a] ?? 0);
-        };
-        $whyWho = ''; $who = 0; $alt = 0; $whoKind = '';
-        $avail = function ($a) use ($trAway) { return !isset($trAway[$a]); };
-        /* Πρώτα όσοι ΕΧΟΥΝ σχέση (πελάτης/προϊόν/τομέας)· αν κανείς, ο λιγότερο φορτωμένος από όσους κάνουν
-           τακτικά tickets (≥ 5 στο εξάμηνο). Ποτέ «όποιος έχει λίγη δουλειά» χωρίς λόγο. */
-        $best = function ($skip) use ($trPeople, $fit, $avail, $trLoad, $trOver, $hand) {
-            $b = 0; $bs = -1e9;
-            foreach ($trPeople as $a) {
-                if ($a === $skip || !$avail($a) || $fit($a) <= 0) { continue; }
-                $s = $fit($a) - 0.4 * (($trLoad[$a] ?? 0) + ($trOver[$a] ?? 0));
-                if ($s > $bs) { $bs = $s; $b = $a; }
-            }
-            if ($b) { return $b; }
-            foreach ($trPeople as $a) {
-                if ($a === $skip || !$avail($a) || ($hand[$a] ?? 0) < 5) { continue; }
-                $s = -(($trLoad[$a] ?? 0) + 2 * ($trOver[$a] ?? 0));
-                if ($s > $bs) { $bs = $s; $b = $a; }
-            }
-            return $b;
-        };
-        $explain = function ($a) use ($uid, $prodId, $areaId, $byCl, $byPr, $byAr, $trLoad, $trProds, $trCats) {
-            $p = [];
-            if (!empty($byCl[$uid][$a])) { $p[] = 'έχει κάνει ' . $byCl[$uid][$a] . ' εργασίες αυτού του πελάτη'; }
-            if ($prodId && !empty($byPr[$prodId][$a])) { $p[] = 'ξέρει το ' . ($trProds[$prodId] ?? 'προϊόν'); }
-            elseif ($areaId && !empty($byAr[$areaId][$a])) { $p[] = 'ξέρει τον τομέα ' . ($trCats[$areaId] ?? ''); }
-            if (!$p) { $p[] = 'κάνει τακτικά tickets'; }
-            $p[] = ($trLoad[$a] ?? 0) . ' ανοιχτές εργασίες τώρα';
-            return implode(' · ', $p);
-        };
-        if ($holder && in_array($holder, $trActive, true) && $avail($holder)) {
-            $who = $holder; $whoKind = 'holder';
-            $whyWho = 'Το κρατά ήδη' . (($trLoad[$holder] ?? 0) ? ' · ' . ($trLoad[$holder] ?? 0) . ' ανοιχτές εργασίες' : '');
-            if (($trLoad[$holder] ?? 0) > max(8, 2 * $medLoad)) {
-                $alt = $best($holder);
-                if ($alt && $fit($alt) > 0 && ($trLoad[$alt] ?? 0) < ($trLoad[$holder] ?? 0) / 2) { $whoKind = 'busy'; $whyWho = 'Το κρατά, αλλά έχει ' . $trLoad[$holder] . ' ανοιχτές εργασίες (διάμεσος ομάδας ' . $medLoad . ')'; }
-                else { $alt = 0; }
-            }
-        } else {
-            if ($holder && !$avail($holder)) { $add(12, Db::adminName($holder) . ' έχει άδεια σήμερα', 'away'); }
-            else { $add(15, 'Κανείς δεν το έχει πάρει ακόμη', 'nobody'); }
-            $who = $best(0); $whoKind = 'suggest';
-            $whyWho = $who ? $explain($who) : '';
-        }
+        /* Χρόνος ΑΥΤΟΥ του ticket */
+        $spT = $k ? ($spentOf[(int) $k->id] ?? 0) : 0;
+        if ($k && (int) $k->estimate_minutes > 0) { $eff = max(15, (int) $k->estimate_minutes - $spT); $effSrc = 'est'; }
+        else { $eff = max(15, $typOf($prodId) - min($spT, $typOf($prodId) - 15)); $effSrc = $prodId && count($sampP[$prodId] ?? []) >= 3 ? 'prod' : 'all'; }
+        $lvl = (($now - $opened) > 60 * 86400 && $waitH > 14 * 24 && !array_filter($why, function ($w) { return $w['k'] === 'sla'; }))
+            ? 4 : ($score >= 60 ? 1 : ($score >= 35 ? 2 : 3));
+        $ctx[$id] = compact('holder', 'prodId', 'areaId', 'uid', 'eff', 'effSrc', 'lvl');
+        if ($holder && isset($trAway[$holder])) { $add(12, Db::adminName($holder) . ' έχει άδεια σήμερα', 'away'); }
+        elseif (!$holder) { $add(15, 'Κανείς δεν το έχει πάρει ακόμη', 'nobody'); }
+        if ($lvl !== 4) { $lvl = $score >= 60 ? 1 : ($score >= 35 ? 2 : 3); $ctx[$id]['lvl'] = $lvl; }
         $items[] = [
             'id' => $id, 'tid' => (string) $t->tid,
             'client' => html_entity_decode($uid ? ($trCl[$uid] ?? ($trCl[$uid] = (string) clientLabel($uid))) : (trim((string) $t->name) ?: 'Χωρίς πελάτη'), ENT_QUOTES, 'UTF-8'),
             'cid' => $uid, 'title' => html_entity_decode((string) $t->title, ENT_QUOTES, 'UTF-8'), 'status' => (string) $t->status,
             'dept' => (string) ($trDepts[(int) $t->did] ?? ''), 'opened' => date('Y-m-d H:i', $opened), 'waitH' => round($waitH, 1),
             'task' => $k ? (int) $k->id : 0, 'taskSt' => $st ? (string) $st->title : '', 'taskPhase' => $st ? (string) $st->phase : '',
+            'due' => $k && $k->due_date && strpos((string) $k->due_date, '0000') !== 0 ? (string) $k->due_date : null,
             'prod' => $prodId ? (string) ($trProds[$prodId] ?? '') : '', 'area' => $areaId ? (string) ($trCats[$areaId] ?? '') : '',
             'pkg' => $pk ? ($pk['name'] ?? ($pk['contract'] ?? '')) : '',
             /* Επίπεδο: 1 Άμεσα, 2 Σήμερα, 3 Όταν βρεθεί χρόνος, 4 ΠΑΛΙΑ εκκρεμότητα (άνοιξε > 60 ημέρες και
                κανείς δεν έγραψε 2 εβδομάδες, εκτός SLA) — αλλιώς τα ξεχασμένα της μετάβασης θα έπνιγαν τα σημερινά. */
-            'lvl' => (($now - $opened) > 60 * 86400 && $waitH > 14 * 24 && !array_filter($why, function ($w) { return $w['k'] === 'sla'; }))
-                ? 4 : ($score >= 60 ? 1 : ($score >= 35 ? 2 : 3)),
-            'score' => round($score, 1), 'why' => array_values(array_filter($why, function ($w) { return $w['t'] !== ''; })),
-            'who' => $who, 'whoName' => $nm($who), 'whoKind' => $whoKind, 'whyWho' => $whyWho,
-            'alt' => $alt, 'altName' => $nm($alt), 'altWhy' => $alt ? $explain($alt) : '',
-            'holder' => $holder, 'holderName' => $nm($holder),
+            'lvl' => $lvl, 'score' => round($score, 1), 'why' => array_values(array_filter($why, function ($w) { return $w['t'] !== ''; })),
+            'eff' => (int) round($eff), 'effSrc' => $effSrc,
         ];
     }
     usort($items, function ($a, $b) { return $a['lvl'] <=> $b['lvl'] ?: ($b['score'] <=> $a['score'] ?: $a['waitH'] <=> $b['waitH']); });
+
+    /* ── ΠΟΙΟΣ & ΠΟΤΕ, με τη σειρά της λίστας ───────────────────────────────────────────────
+       Κάθε πρόταση ΓΕΜΙΖΕΙ το πρόγραμμα του ανθρώπου (plan): το 5ο ticket βλέπει ότι τα 4 πρώτα πήγαν ήδη
+       κάπου. Παράδοση = μπροστά του (Άμεσα: τίποτα · Σήμερα: μισά επείγοντα · αλλιώς όλα τα επείγοντα)
+       + όσα προτάθηκαν ήδη σε αυτόν + ο χρόνος του ticket, σε εργάσιμες με τις ώρες/ημέρα του. */
+    $plan = []; $planN = [];
+    $fitOf = function ($a, $cx) use ($byCl, $byPr, $byAr) {
+        return 3 * ($byCl[$cx['uid']][$a] ?? 0) + 2 * ($byPr[$cx['prodId']][$a] ?? 0) + 2 * ($byAr[$cx['areaId']][$a] ?? 0);
+    };
+    $deliver = function ($a, $cx) use (&$plan, $trUrg, $hdOf, $d0, $addWd) {
+        /* Άμεσα: μπαίνει μπροστά, αλλά ο άνθρωπος πρώτα κλείνει ό,τι έχει στα χέρια του (έως μισή ημέρα). */
+        $ahead = ($cx['lvl'] === 1 ? min(($trUrg[$a] ?? 0) * 0.25, $hdOf($a) / 2) : ($cx['lvl'] === 2 ? 0.5 : 1) * ($trUrg[$a] ?? 0)) + ($plan[$a] ?? 0);
+        $hrs = $ahead + $cx['eff'] / 60;
+        $days = max(1, (int) ceil($hrs / $hdOf($a)));
+        return ['due' => $addWd($d0, $days - 1), 'ahead' => $ahead];
+    };
+    $loadTxt = function ($a, $cx, $dl) use ($trUrg, &$plan) {
+        $u = ($trUrg[$a] ?? 0) + ($plan[$a] ?? 0);
+        if ($cx['lvl'] === 1) { return 'μπαίνει πρώτο στη σειρά του' . ($u >= 0.5 ? ' (έχει ~' . (int) round($u) . ' ώρ. επείγοντα)' : ''); }
+        return $dl['ahead'] >= 0.5 ? '~' . (int) round($dl['ahead']) . ' ώρ. δουλειάς μπροστά του' : 'ελεύθερος τώρα';
+    };
+    $explain = function ($a, $cx, $dl) use ($byCl, $byPr, $byAr, $trProds, $trCats, &$loadTxt) {
+        $p = [];
+        if (!empty($byCl[$cx['uid']][$a])) { $p[] = 'έχει κάνει ' . $byCl[$cx['uid']][$a] . ' εργασίες αυτού του πελάτη'; }
+        if ($cx['prodId'] && !empty($byPr[$cx['prodId']][$a])) { $p[] = 'ξέρει το ' . ($trProds[$cx['prodId']] ?? 'προϊόν'); }
+        elseif ($cx['areaId'] && !empty($byAr[$cx['areaId']][$a])) { $p[] = 'ξέρει τον τομέα ' . ($trCats[$cx['areaId']] ?? ''); }
+        if (!$p) { $p[] = 'κάνει τακτικά tickets'; }
+        $p[] = $loadTxt($a, $cx, $dl);
+        return implode(' · ', $p);
+    };
+    $cands = function ($cx, $skip) use ($trPeople, $trAway, $fitOf, $deliver, $hand, $d0, $wdBetween, $explain, $nm, $trUrg, $hdOf) {
+        $o = [];
+        foreach ($trPeople as $a) {
+            if ($a === $skip || isset($trAway[$a])) { continue; }
+            $f = $fitOf($a, $cx);
+            if ($f <= 0 && ($hand[$a] ?? 0) < 5) { continue; }      // ποτέ «όποιος έχει λίγη δουλειά» χωρίς λόγο
+            $dl = $deliver($a, $cx);
+            /* σχέση με πελάτη/προϊόν · πόσο νωρίς παραδίδει · πόση επείγουσα δουλειά κουβαλά ήδη */
+            $s = 2 * min($f, 12) - 4 * $wdBetween($d0, $dl['due']) - ($f > 0 ? 0 : 6) - 2 * (($trUrg[$a] ?? 0) / $hdOf($a));
+            $o[] = ['id' => $a, 'name' => $nm($a), 'due' => $dl['due'], 'why' => $explain($a, $cx, $dl), 'fit' => $f, 's' => $s];
+        }
+        usort($o, function ($x, $y) { return $y['s'] <=> $x['s']; });
+        return array_slice($o, 0, 5);
+    };
+    foreach ($items as &$it) {
+        $cx = $ctx[$it['id']];
+        $holder = $cx['holder'];
+        $hValid = $holder && in_array($holder, $trActive, true) && !isset($trAway[$holder]);
+        $isMgr = in_array($holder, $trMgr, true);
+        $cl = $cands($cx, $holder);
+        $who = 0; $kind = ''; $whyW = ''; $sug = 0; $sugDue = null; $hDue = null; $note = '';
+        if ($hValid && !$isMgr) {
+            $who = $holder; $kind = 'holder';
+            $hd = $deliver($holder, $cx); $hDue = $hd['due'];
+            $whyW = 'Το κρατά ήδη · ' . $loadTxt($holder, $cx, $hd);
+            $sug = $holder; $sugDue = $hDue;
+            /* Αργεί; Αν άλλος με σχέση το παραδίδει ≥ 2 εργάσιμες νωρίτερα, προτείνεται εκείνος. */
+            $best = null; foreach ($cl as $cc) { if ($cc['fit'] > 0) { $best = $cc; break; } }
+            if ($best && $wdBetween($best['due'], $hDue) >= 2) {
+                $kind = 'busy'; $sug = $best['id']; $sugDue = $best['due'];
+                $note = 'Με όσα έχει μπροστά του, ' . $nm($holder) . ' το παραδίδει ~' . date('d/m', strtotime($hDue)) . ' — ' . $best['name'] . ' ως ' . date('d/m', strtotime($best['due']));
+            }
+        } else {
+            $kind = $isMgr && $hValid ? 'mgr' : 'suggest';
+            if ($isMgr && $hValid) { $who = $holder; $whyW = 'Το κρατά υπεύθυνος — προτείνεται να περάσει σε συνάδελφο'; }
+            if ($cl) { $sug = $cl[0]['id']; $sugDue = $cl[0]['due']; if (!$who) { $whyW = $cl[0]['why']; } }
+        }
+        if ($sug) { $plan[$sug] = ($plan[$sug] ?? 0) + $cx['eff'] / 60; $planN[$sug] = ($planN[$sug] ?? 0) + 1; }
+        $it += ['who' => $who, 'whoName' => $nm($who), 'whoKind' => $kind, 'whyWho' => $whyW, 'note' => $note,
+            'holder' => $holder, 'holderName' => $nm($holder), 'holderDue' => $hDue,
+            'sug' => $sug, 'sugName' => $nm($sug), 'sugDue' => $sugDue,
+            'cands' => array_map(function ($x) { unset($x['s']); return $x; }, $cl)];
+    }
+    unset($it);
     $people = [];
     foreach ($trPeople as $a) {
         $people[] = ['id' => $a, 'name' => $nm($a), 'load' => (int) ($trLoad[$a] ?? 0), 'over' => (int) ($trOver[$a] ?? 0),
+            'hrs' => round($trHrs[$a] ?? 0, 1), 'urg' => round($trUrg[$a] ?? 0, 1), 'hd' => $hdOf($a),
+            'free' => $addWd($d0, max(0, (int) ceil(($trUrg[$a] ?? 0) / $hdOf($a)) - 1)),
             'away' => isset($trAway[$a]), 'handled' => (int) ($hand[$a] ?? 0),
-            'next' => count(array_filter($items, function ($i) use ($a) { return $i['who'] === $a || $i['alt'] === $a; }))];
+            'next' => (int) ($planN[$a] ?? 0), 'planH' => round($plan[$a] ?? 0, 1)];
     }
-    usort($people, function ($a, $b) { return $b['next'] <=> $a['next'] ?: $a['load'] <=> $b['load']; });
-    out(['items' => $items, 'waitCust' => $waitCust, 'people' => $people, 'medLoad' => $medLoad, 'at' => date('Y-m-d H:i')]);
+    usort($people, function ($a, $b) { return $b['next'] <=> $a['next'] ?: $a['urg'] <=> $b['urg']; });
+    $names = [];
+    foreach (Capsule::table('tbladmins')->where('disabled', 0)->whereNotIn('id', [1, 4])->orderBy('firstname')->get(['id']) as $ad) { $names[] = ['id' => (int) $ad->id, 'name' => $nm((int) $ad->id)]; }
+    out(['items' => $items, 'waitCust' => $waitCust, 'people' => $people, 'medLoad' => $medLoad, 'at' => date('Y-m-d H:i'),
+        'start' => $d0, 'typ' => $typAll, 'admins' => $names, 'mgr' => $trMgr]);
     break;
 
 case 'ticket_classify':                 // ο διαχειριστής/επικεφαλής ταξινομεί
