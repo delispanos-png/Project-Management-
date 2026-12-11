@@ -18488,9 +18488,10 @@ case 'chat_status':                     // Χειροκίνητη δήλωση �
 case 'tk_stats':                         /* 📊 ΑΝΑΛΥΣΗ TICKETS (11/12/2026): πόσα ανά ημέρα, από ποιους πελάτες,
       για ποιο πρόβλημα, από ποιο κανάλι — να φαίνεται τι συμβαίνει καθημερινά. Επιστρέφει ΓΡΑΜΜΕΣ
       (ένα ticket = μία γραμμή) και η οθόνη ομαδοποιεί/φιλτράρει επιτόπου: κλικ σε ημέρα/πελάτη/τομέα
-      → αμέσως, χωρίς νέο αίτημα. Βλέπουν ΟΛΑ τα tickets, άρα μόνο υπεύθυνοι tickets ή Full. */
-    if (!$FULL && !cnp_is_ticket_manager($adminId)) {
-        fail('Η ανάλυση tickets είναι για τους υπεύθυνους tickets', 403);
+      → αμέσως, χωρίς νέο αίτημα. ΜΟΝΟ οι υπεύθυνοι tickets (ticket_managers: Παναγιώτης, Έμμα, Βασίλης,
+      Θύμιος — απόφαση 11/12/2026). ΟΧΙ κάθε Full: δείχνει ποιος πελάτης «πιέζει» και ποιος να χρεωθεί. */
+    if (!cnp_is_ticket_manager($adminId)) {
+        fail('Η ανάλυση tickets είναι μόνο για τους υπεύθυνους tickets', 403);
     }
     $ymd = function ($v, $def) { return preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $v) ? (string) $v : $def; };
     $sF = $ymd($_GET['from'] ?? '', date('Y-m-d', strtotime('-29 days')));
@@ -18500,7 +18501,7 @@ case 'tk_stats':                         /* 📊 ΑΝΑΛΥΣΗ TICKETS (11/12/2
     $sTk = Capsule::table('tbltickets')->where('date', '>=', $sF . ' 00:00:00')->where('date', '<=', $sT . ' 23:59:59')
         ->where('merged_ticket_id', 0)
         ->orderBy('date')->limit(5000)
-        ->get(['id', 'tid', 'did', 'userid', 'name', 'title', 'status', 'date', 'urgency', 'flag']);
+        ->get(['id', 'tid', 'did', 'userid', 'name', 'title', 'status', 'date', 'urgency', 'flag', Capsule::raw('LEFT(message, 400) AS msg')]);
     $sIds = array_map(function ($t) { return (int) $t->id; }, $sTk->all());
     $sCh = $sIds ? Db::ticketChannels($sIds) : [];
     $sCls = $sIds ? Capsule::table('mod_cpm_ticket_class')->whereIn('ticketid', $sIds)->get()->keyBy('ticketid')->all() : [];
@@ -18533,6 +18534,15 @@ case 'tk_stats':                         /* 📊 ΑΝΑΛΥΣΗ TICKETS (11/12/2
     $sDoneIds = [];
     foreach ($sTk as $t) { if (in_array((string) $t->status, ['Closed', 'Resolved'], true)) { $sDoneIds[] = (int) $t->id; } }
     $sClosedAt = $closedAtOf($sDoneIds);
+    /* ΠΙΕΣΗ (11/12/2026): μηνύματα του πελάτη + ΧΡΟΝΟΣ ΜΑΣ ανά ticket. Χρόνος = ό,τι είναι μεγαλύτερο ανάμεσα
+       στα χρονόμετρα των εργασιών του ticket και στο worklog συμβολαίων (το ένα συχνά καθρεφτίζει το άλλο —
+       άθροισμα θα μετρούσε διπλά). */
+    $sMsgs = $sIds ? Capsule::table('tblticketreplies')->whereIn('tid', $sIds)->where('admin', '')
+        ->groupBy('tid')->select('tid', Capsule::raw('COUNT(*) AS n'))->pluck('n', 'tid')->all() : [];
+    $sMinT = $sIds ? Capsule::table('mod_cpm_timelogs as l')->join('mod_cpm_tasks as t', 't.id', '=', 'l.task_id')->whereIn('t.ticketid', $sIds)
+        ->groupBy('t.ticketid')->select('t.ticketid', Capsule::raw('SUM(l.minutes) AS m'))->pluck('m', 't.ticketid')->all() : [];
+    $sMinW = ($sIds && Capsule::schema()->hasTable('mod_supportcontracts_worklog')) ? Capsule::table('mod_supportcontracts_worklog')->whereIn('ticketid', $sIds)
+        ->groupBy('ticketid')->select('ticketid', Capsule::raw('SUM(worked_minutes) AS m'))->pluck('m', 'ticketid')->all() : [];
     $sCats = Capsule::table('mod_cpm_ticket_cats')->get(['id', 'kind', 'name', 'color'])->keyBy('id')->all();
     $sProds = Capsule::table('mod_cpm_products')->get(['id', 'name', 'color'])->keyBy('id')->all();
     $sDepts = Capsule::table('tblticketdepartments')->pluck('name', 'id')->all();
@@ -18559,6 +18569,10 @@ case 'tk_stats':                         /* 📊 ΑΝΑΛΥΣΗ TICKETS (11/12/2
             'task' => $tk ? (int) $tk->id : 0, 'taskSt' => $tk ? (string) ($sStNames[(int) $tk->status_id] ?? '') : '',
             'flag' => (int) $t->flag ? Db::adminName((int) $t->flag) : '',
             'firstH' => $fr !== null && $fr >= 0 ? $fr : null,
+            'msgs' => (int) ($sMsgs[$id] ?? 0),
+            'mins' => (int) max((int) ($sMinT[$id] ?? 0), (int) ($sMinW[$id] ?? 0)),
+            'w' => array_slice(cnp_words($t->title . ' ' . strip_tags(html_entity_decode((string) $t->msg, ENT_QUOTES, 'UTF-8')), 40), 0, 30),
+            'wt' => cnp_words((string) $t->title, 12),
             'closedAt' => isset($sClosedAt[$id]) && in_array((string) $t->status, ['Closed', 'Resolved'], true) ? substr($sClosedAt[$id], 0, 10) : null,
         ];
     }
@@ -18571,12 +18585,80 @@ case 'tk_stats':                         /* 📊 ΑΝΑΛΥΣΗ TICKETS (11/12/2
         $dd = substr($cd, 0, 10);
         if ($dd >= $sF && $dd <= $sT) { $sClosedDays[$dd] = ($sClosedDays[$dd] ?? 0) + 1; }
     }
+    /* ΕΠΑΝΑΛΑΜΒΑΝΟΜΕΝΑ ΘΕΜΑΤΑ ανά πελάτη: δύο tickets του ΙΔΙΟΥ πελάτη είναι «ίδιο θέμα» όταν μοιράζονται
+       τουλάχιστον 2 ουσιαστικές λέξεις (όχι από τις πολύ κοινές — εμφανίζονται σε >12% των tickets), ή 1 λέξη
+       ΚΑΙ τον ίδιο τομέα/προϊόν. Ενώνονται σε ομάδες (union-find)· ομάδα ≥2 = επανάληψη. */
+    $sDf = [];
+    foreach ($sRows as $rw) { foreach (array_unique($rw['w']) as $x) { $sDf[$x] = ($sDf[$x] ?? 0) + 1; } }
+    $sCommon = max(3, (int) ceil(count($sRows) * 0.12));
+    /* Λέξεις «ευγένειας/ρήματα» που μοιράζονται άσχετα αιτήματα (μετρήθηκε 11/12: «σχετικα», «μπορουμε», «request»…). */
+    $sNoise = array_flip(['σχετικα', 'μπορουμε', 'μπορειτε', 'μπορει', 'ενημερωστε', 'ενημερωσετε', 'πραγματοποιηθει', 'φαινεται',
+        'these', 'those', 'request', 'requests', 'would', 'could', 'should', 'there', 'their', 'about', 'which', 'need', 'want',
+        'θελουμε', 'θελω', 'χρειαζομαστε', 'βοηθεια', 'υπαρχει', 'γινεται', 'ακομα', 'παλι', 'ξανα', 'σημερα', 'σημερινη', 'τωρα',
+        'αυτο', 'αυτη', 'αυτα', 'εχουμε', 'εχετε', 'κανουμε', 'κανετε', 'ολεσ', 'ολοι', 'πολυ', 'ευχαριστουμε', 'καλυτερα',
+        'ηθελα', 'θελαμε', 'μεσω', 'πελατεσ', 'πελατη', 'πελατησ', 'πελατων', 'συστημα', 'συστηματοσ', 'θεμα', 'θεματα', 'παρακαλω',
+        'καλημερα', 'καλησπερα', 'αιτημα', 'προβλημα', 'προβληματα', 'σασ', 'μασ', 'οποιο', 'οποια', 'επισησ', 'μονο', 'οπωσ', 'πρεπει',
+        'hello', 'thanks', 'thank', 'please', 'dear', 'regards', 'issue', 'problem']);
+    $sSig = function ($rw) use ($sDf, $sCommon, $sNoise) {
+        return array_values(array_filter(array_unique($rw['w']), function ($x) use ($sDf, $sCommon, $sNoise) {
+            return !isset($sNoise[$x]) && ($sDf[$x] ?? 0) >= 2 && ($sDf[$x] ?? 0) <= $sCommon && !ctype_digit($x) && mb_strlen($x) >= 4; }));
+    };
+    $sByCl = [];
+    foreach ($sRows as $i => $rw) { $sByCl[$rw['cid'] ?: ('n:' . mb_strtolower(trim($rw['client'])))][] = $i; }
+    $sClusters = [];
+    foreach ($sByCl as $ck => $idx) {
+        if (count($idx) < 2) { continue; }
+        $par = []; foreach ($idx as $i) { $par[$i] = $i; }
+        $find = function ($i) use (&$par, &$find) { return $par[$i] === $i ? $i : ($par[$i] = $find($par[$i])); };
+        $sig = []; $tw = [];
+        foreach ($idx as $i) { $sig[$i] = $sSig($sRows[$i]); $tw[$i] = array_flip(array_intersect($sig[$i], $sRows[$i]['wt'])); }
+        $thm = function ($rw) { return $rw['area'] ?: $rw['prod']; };
+        foreach ($idx as $a => $i) {
+            foreach (array_slice($idx, $a + 1) as $j) {
+                $sh = array_intersect($sig[$i], $sig[$j]);
+                /* Τουλάχιστον μία κοινή λέξη να είναι στον ΤΙΤΛΟ και των δύο — αλλιώς κοινές λέξεις σώματος
+                   (χαιρετισμοί, υπογραφές) έφτιαχναν ψεύτικες «επαναλήψεις». */
+                $inT = false; foreach ($sh as $x) { if (isset($tw[$i][$x]) && isset($tw[$j][$x])) { $inT = true; break; } }
+                if (!$inT) { continue; }
+                $same = $thm($sRows[$i]) !== '' && $thm($sRows[$i]) === $thm($sRows[$j]);
+                if (count($sh) >= 2 || (count($sh) >= 1 && $same)) { $par[$find($i)] = $find($j); }
+            }
+        }
+        $grp = []; foreach ($idx as $i) { $grp[$find($i)][] = $i; }
+        foreach ($grp as $g) {
+            if (count($g) < 2) { continue; }
+            /* Ετικέτα = οι λέξεις που μοιράζονται τα περισσότερα tickets της ομάδας. */
+            $cnt = []; foreach ($g as $i) { foreach ($sig[$i] as $x) { $cnt[$x] = ($cnt[$x] ?? 0) + 1; } }
+            arsort($cnt);
+            $lbl = array_slice(array_keys(array_filter($cnt, function ($n) { return $n >= 2; })), 0, 3);
+            $ids = array_map(function ($i) use ($sRows) { return $sRows[$i]['id']; }, $g);
+            $cid = count($sClusters) + 1;
+            foreach ($g as $i) { $sRows[$i]['rep'] = $cid; }
+            $sClusters[] = ['id' => $cid, 'cid' => $sRows[$g[0]]['cid'], 'client' => $sRows[$g[0]]['client'], 'ids' => $ids, 'words' => $lbl,
+                'theme' => $thm($sRows[$g[0]]), 'first' => $sRows[$g[0]]['d'], 'last' => $sRows[end($g)]['d']];
+        }
+    }
+    foreach ($sRows as &$rw) { unset($rw['w'], $rw['wt']); } unset($rw);
+    /* Πακέτο υποστήριξης (όριο tickets/μήνα) + συμβόλαιο προαγοράς ανά πελάτη — η βάση για «ποιος πρέπει να χρεώνεται». */
+    $sCids = array_values(array_unique(array_filter(array_map(function ($x) { return $x['cid']; }, $sRows))));
+    $sPkg = [];
+    if ($sCids && Capsule::schema()->hasTable('mod_cpm_client_package')) {
+        foreach (Capsule::table('mod_cpm_client_package as c')->join('mod_cpm_support_packages as p', 'p.id', '=', 'c.package_id')
+                ->whereIn('c.clientid', $sCids)->get(['c.clientid', 'p.name', 'p.t_month']) as $pk) {
+            $sPkg[(int) $pk->clientid] = ['name' => (string) $pk->name, 'quota' => (int) $pk->t_month];
+        }
+    }
+    if ($sCids && Capsule::schema()->hasTable('mod_supportcontracts_clients')) {
+        foreach (Capsule::table('mod_supportcontracts_clients')->whereIn('userid', $sCids)->where('enabled', 1)->get(['userid', 'label', 'balance_minutes']) as $sc) {
+            $sPkg[(int) $sc->userid] = ($sPkg[(int) $sc->userid] ?? []) + ['contract' => (string) ($sc->label ?: 'Συμβόλαιο'), 'balance' => (int) $sc->balance_minutes];
+        }
+    }
     $sColors = [];
     foreach ($sCats as $cc) { $sColors['a:' . $cc->name] = $cc->color; }
     foreach ($sProds as $pp) { if (!empty($pp->color)) { $sColors['p:' . $pp->name] = $pp->color; } }
     out(['from' => $sF, 'to' => $sT, 'rows' => $sRows, 'closedDays' => array_map('intval', $sClosedDays),
         'openNow' => (int) Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Resolved', 'Cancelled'])->where('merged_ticket_id', 0)->count(),
-        'colors' => $sColors]);
+        'colors' => $sColors, 'clusters' => $sClusters, 'pkg' => (object) $sPkg]);
 
 case 'ticket_classify':                 // ο διαχειριστής/επικεφαλής ταξινομεί
     if (!cnp_can_classify_tickets($adminId, $FULL)) {

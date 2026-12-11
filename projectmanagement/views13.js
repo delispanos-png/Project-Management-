@@ -61,6 +61,50 @@ function tksStyle() {
 .tks-tbl .tt{color:var(--ink);font-weight:600}
 .tks-pill{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:9px;background:var(--line);color:var(--ink);white-space:nowrap}
 .tks-chips{display:flex;gap:6px;flex-wrap:wrap;margin:-4px 0 12px}
+/* ── Πίεση πελατών ── */
+.tks-mode{display:inline-flex;gap:4px}
+.tkp-legend{font-size:11.5px;color:var(--mut);margin:-4px 0 12px;line-height:1.5}
+.tkp-legend b{color:var(--ink);font-weight:600}
+.tkp-list{display:flex;flex-direction:column;gap:8px}
+.tkp-row{display:grid;grid-template-columns:30px 40px minmax(0,1.7fr) repeat(3,minmax(78px,.5fr)) 120px 150px;align-items:center;gap:12px;
+  background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 14px;cursor:pointer;transition:box-shadow .15s,border-color .15s}
+.tkp-row:hover{border-color:#0090dd66;box-shadow:0 4px 16px rgba(0,60,120,.07)}
+.tkp-row.open{border-color:#0090dd;box-shadow:0 6px 22px rgba(0,90,160,.10);border-bottom-left-radius:4px;border-bottom-right-radius:4px}
+.tkp-rank{font-size:12px;font-weight:800;color:var(--mut);text-align:center}
+.tkp-row.top .tkp-rank{color:#0090dd}
+.tkp-av{width:38px;height:38px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;
+  background:var(--line);color:var(--ink);letter-spacing:.02em}
+.tkp-row.top .tkp-av{background:#0090dd;color:#fff}
+.tkp-name{font-weight:700;color:var(--ink);font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tkp-sub{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
+.tkp-chip{font-size:10.5px;padding:2px 8px;border-radius:10px;background:var(--line);color:var(--ink);white-space:nowrap;max-width:170px;overflow:hidden;text-overflow:ellipsis}
+.tkp-flag{font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:10px;white-space:nowrap}
+.tkp-flag.bill{background:#e2a33c22;color:#a86b00}.tkp-flag.over{background:#e2515f1f;color:#c0392b}
+.tkp-flag.rep{background:#c2701a1c;color:#9a5512}.tkp-flag.pkg{background:#0090dd17;color:#0070b0}.tkp-flag.none{background:var(--line);color:var(--mut);font-weight:600}
+.tkp-k b{display:block;font-size:17px;font-weight:800;color:var(--ink);line-height:1.1}
+.tkp-k small{font-size:10.5px;color:var(--mut)}
+.tkp-score small{display:block;font-size:10.5px;color:var(--mut);margin-top:4px}
+.tkp-bar{height:9px;border-radius:5px;background:var(--line);overflow:hidden}
+.tkp-bar i{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#0090dd,#c2701a)}
+.tkp-spark svg{width:100%;height:30px;display:block}
+.tkp-det{border:1px solid #0090dd;border-top:0;border-radius:0 0 14px 14px;margin-top:-9px;padding:16px 16px 14px;background:var(--card);
+  display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:18px}
+.tkp-det h4{margin:0 0 9px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--mut)}
+.tkp-cl{border:1px solid var(--line);border-left:4px solid #c2701a;border-radius:10px;padding:10px 12px;margin-bottom:9px}
+.tkp-cl-h{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.tkp-cl-h b{font-size:13.5px;color:var(--ink)}.tkp-cl-h .mut{font-size:11.5px}
+.tkp-cl-n{margin-left:auto;font-weight:800;color:#9a5512;font-size:13px}
+.tkp-tl{display:flex;flex-direction:column;gap:2px;margin-top:7px}
+.tkp-t{display:grid;grid-template-columns:44px 62px minmax(0,1fr) auto;gap:7px;align-items:baseline;font-size:12px;padding:3px 5px;border-radius:6px;cursor:pointer}
+.tkp-t:hover{background:var(--hover,rgba(0,0,0,.04))}
+.tkp-t .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.tkp-quota{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--line)}
+.tkp-quota .tkp-bar i{background:#0090dd}.tkp-quota.over .tkp-bar i{background:#e2515f}
+.tkp-ok{font-size:12.5px;color:var(--mut);padding:8px 2px}
+@media(max-width:1100px){.tkp-row{grid-template-columns:26px 36px minmax(0,1fr) repeat(3,64px) 110px}.tkp-spark{display:none}}
+@media(max-width:768px){.tkp-row{grid-template-columns:24px 34px minmax(0,1fr) 64px;gap:9px}.tkp-row .tkp-k.m2,.tkp-row .tkp-k.m3,.tkp-spark{display:none}
+  .tkp-score{grid-column:3 / 5}.tkp-det{grid-template-columns:1fr;padding:14px 10px}.tkp-k small{font-size:10px;display:block!important;line-height:1.2}
+  .tkp-t{grid-template-columns:40px minmax(0,1fr) auto}.tkp-t>span:nth-child(2){display:none}}
 @media(max-width:768px){.tks-grid{grid-template-columns:1fr}.tks-r{grid-template-columns:minmax(0,1fr) 70px 30px}
   .tks-tbl .hm{display:none}}`;
   document.head.appendChild(st);
@@ -69,11 +113,11 @@ function tksStyle() {
 R.tkstats = async function () {
   setTop('Ανάλυση tickets', 'Πόσα ήρθαν κάθε μέρα, από ποιους πελάτες, για ποιο θέμα — και πόσα κλείσαμε');
   const me = S.boot.me || {};
-  if (!cnpCan('support.tickets') || !(me.tkMgr || me.full)) { cnpDenied('Υποστήριξη → Ανάλυση tickets (μόνο υπεύθυνοι tickets)'); return; }
+  if (!cnpCan('support.tickets') || !me.tkMgr) { cnpDenied('Υποστήριξη → Ανάλυση tickets (μόνο υπεύθυνοι tickets)'); return; }
   tksStyle();
   const c = $('#content');
   const iso = d => d.toISOString().slice(0, 10);
-  const f = R.tkstats._f = R.tkstats._f || {range: '30', from: '', to: '', ch: '', dept: '', q: '', pick: {}, theme: 'theme', more: 0};
+  const f = R.tkstats._f = R.tkstats._f || {range: '30', from: '', to: '', ch: '', dept: '', q: '', pick: {}, theme: 'theme', more: 0, mode: 'overview', open: '', pAll: 0};
   const span = () => {
     if (f.range === 'custom' && f.from && f.to) { return [f.from, f.to]; }
     const n = +f.range || 30;
@@ -95,7 +139,7 @@ R.tkstats = async function () {
   const themeOf = r => r.area || r.prod || 'Αταξινόμητο';
   /* Η λέξη μετριέται χωρίς τόνους/κεφαλαία, αλλά φαίνεται όπως τη γράφουν συνήθως («συνταγή», όχι «συνταγη»). */
   const wordShow = {};
-  const wordForms = () => { const cnt = {}; (D ? D.rows : []).forEach(r => String(r.title || '').split(/[^\p{L}\p{N}]+/u).forEach(w => { const k = tksFold(w); if (k.length >= 4) { const o = w.toLowerCase(); cnt[k] = cnt[k] || {}; cnt[k][o] = (cnt[k][o] || 0) + 1; } }));
+  const wordForms = () => { const cnt = {}; (D ? D.rows : []).forEach(r => String(r.title || '').split(/[^\p{L}\p{N}]+/u).forEach(w => { const k = tksFold(w); if (k.length >= 3) { const o = w.toLowerCase(); for (const kk of new Set([k, k.replace(/ς/g, 'σ')])) { cnt[kk] = cnt[kk] || {}; cnt[kk][o] = (cnt[kk][o] || 0) + 1; } } }));
     Object.keys(wordShow).forEach(k => delete wordShow[k]); Object.entries(cnt).forEach(([k, m]) => { wordShow[k] = Object.entries(m).sort((a, b) => b[1] - a[1])[0][0]; }); };
   const wordsOf = r => [...new Set(tksFold(r.title).split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 4 && !TKS_STOP.has(w) && !/^\d+$/.test(w)))];
   const PICK = {
@@ -175,6 +219,118 @@ R.tkstats = async function () {
   const stPill = s => { const col = {Open: '#0090dd', 'In Progress': '#7b5cd6', 'Customer-Reply': '#c2701a', Answered: '#6b7a90', Resolved: '#16a26a', Closed: '#8595ac'}[s] || '#8595ac';
     return `<span class="tks-pill" style="background:${col}1f;color:${col}">${esc({Open: 'Νέο', 'In Progress': 'Σε εξέλιξη', 'Customer-Reply': 'Απάντησε πελάτης', Answered: 'Περιμένει πελάτη', Resolved: 'Ολοκληρώθηκε', Closed: 'Κλειστό'}[s] || s)}</span>`; };
 
+  /* ═══ 🔥 ΠΙΕΣΗ ΠΕΛΑΤΩΝ (11/12/2026) ═══
+     Ποιος πελάτης πιέζει την υποστήριξη, για ποια θέματα, και ΑΝ ΡΩΤΑΕΙ ΤΑ ΙΔΙΑ ξανά και ξανά — η βάση για
+     επισήμανση επαναλαμβανόμενων θεμάτων και για το «ποιος πρέπει να αρχίσει να χρεώνεται».
+     Βαθμός πίεσης = tickets + ώρες δουλειάς μας + tickets σε επανάληψη + ½ × μηνύματα του πελάτη.
+     Επαναλήψεις: ο server (tk_stats → clusters) ενώνει tickets του ίδιου πελάτη με κοινές ουσιαστικές λέξεις. */
+  const wd = w => wordShow[w] || String(w).replace(/σ$/, 'ς');
+  const fmt1 = v => (Math.round(v * 10) / 10).toString().replace('.', ',');
+  const ini = nm => { const p = String(nm).replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : (p[0] || '')[1] || '')).toUpperCase(); };
+  const clientAgg = (list, nd) => {
+    const months = Math.max(nd / 30.44, 7 / 30.44);
+    const inList = new Set(list.map(r => r.id));
+    const clus = (D.clusters || []).map(c => Object.assign({}, c, {ids: c.ids.filter(id => inList.has(id))})).filter(c => c.ids.length >= 2);
+    const repOf = {}; clus.forEach(c => c.ids.forEach(id => { repOf[id] = c.id; }));
+    const m = new Map();
+    list.forEach(r => {
+      const k = r.cid ? 'c' + r.cid : 'n' + tksFold(r.client).trim();
+      let a = m.get(k);
+      if (!a) { a = {k, cid: r.cid, names: {}, rows: [], mins: 0, msgs: 0, th: new Map(), rep: 0, clus: []}; m.set(k, a); }
+      a.names[r.client] = (a.names[r.client] || 0) + 1; a.rows.push(r); a.mins += r.mins || 0; a.msgs += r.msgs || 0;
+      const t = themeOf(r); a.th.set(t, (a.th.get(t) || 0) + 1); if (repOf[r.id]) { a.rep++; }
+    });
+    clus.forEach(c => { const k = c.cid ? 'c' + c.cid : 'n' + tksFold(c.client).trim(); const a = m.get(k); if (a) { a.clus.push(c); } });
+    const out = [...m.values()].map(a => {
+      a.name = Object.entries(a.names).sort((x, y) => y[1] - x[1])[0][0];
+      a.n = a.rows.length; a.hours = a.mins / 60; a.rate = a.n / months; a.hRate = a.hours / months;
+      a.score = a.n + a.hours + a.rep + a.msgs / 2;
+      a.pkg = (a.cid && D.pkg && D.pkg[a.cid]) || null;
+      a.over = !!(a.pkg && a.pkg.quota && a.rate > a.pkg.quota);
+      a.bill = !a.pkg && (a.rate >= 4 || a.hRate >= 3);
+      a.themes = [...a.th.entries()].sort((x, y) => y[1] - x[1]);
+      return a;
+    }).sort((x, y) => y.score - x.score || y.n - x.n);
+    return {list: out, clus, months};
+  };
+  const spark = (rows, nd) => {
+    const [a] = span(), t0 = new Date(a + 'T12:00').getTime();
+    const byMonth = nd > 190, nb = byMonth ? Math.ceil(nd / 30.44) : Math.ceil(nd / 7);
+    const bins = new Array(Math.max(1, nb)).fill(0);
+    rows.forEach(r => { const i = Math.min(bins.length - 1, Math.floor((new Date(r.d + 'T12:00').getTime() - t0) / 864e5 / (byMonth ? 30.44 : 7))); if (i >= 0) { bins[i]++; } });
+    const mx = Math.max(1, ...bins), W = 120, H = 30, bw = W / bins.length;
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Ρυθμός ανά ${byMonth ? 'μήνα' : 'εβδομάδα'}">${bins.map((v, i) =>
+      `<rect x="${(i * bw + 0.6).toFixed(1)}" y="${v ? (H - 2 - (H - 4) * v / mx).toFixed(1) : H - 2}" width="${Math.max(1.2, bw - 1.2).toFixed(1)}" height="${v ? ((H - 4) * v / mx + 2).toFixed(1) : 2}" rx="1.5" fill="${v ? TKS_NEW : 'var(--line)'}"><title>${byMonth ? 'μήνας' : 'εβδομάδα'} ${i + 1}: ${v} tickets</title></rect>`).join('')}</svg>`;
+  };
+  const tRow = r => `<div class="tkp-t" data-tko="${r.id}" title="Άνοιγμα ticket #${esc(r.tid)}"><span class="mut">${r.d.slice(8, 10)}/${r.d.slice(5, 7)}</span><span class="mut">#${esc(r.tid)}</span><span class="tt">${esc(r.title)}</span><span>${stPill(r.status)}</span></div>`;
+  const pressureHtml = (list, nd) => {
+    const A = clientAgg(list, nd), cls = A.list;
+    if (!cls.length) { return `<div class="card"><div class="empty" style="padding:36px">Κανένα ticket με αυτά τα φίλτρα — βγάλε κάποια επιλογή ή άλλαξε περίοδο.</div></div>`; }
+    const tot = list.length, top5 = cls.slice(0, 5).reduce((x, a) => x + a.n, 0);
+    const hrs = cls.reduce((x, a) => x + a.hours, 0), hrs5 = cls.slice(0, 5).reduce((x, a) => x + a.hours, 0);
+    const repT = A.clus.reduce((x, c) => x + c.ids.length, 0);
+    const billN = cls.filter(a => a.bill).length, overN = cls.filter(a => a.over).length;
+    const maxS = cls[0].score || 1;
+    const tile = (n, l, sub, col, ic) => `<div class="su-stat"><div class="ic" style="background:${col}1a;color:${col}">${ic || I.ticket}</div><div><div class="n">${n}</div><div class="l">${l}${sub ? ` · <span>${sub}</span>` : ''}</div></div></div>`;
+    const shown = f.pAll ? cls : cls.slice(0, 20);
+    const row = (a, i) => {
+      const open = f.open === a.k;
+      const badges = [
+        a.over ? `<span class="tkp-flag over" title="Ρυθμός ${fmt1(a.rate)} tickets/μήνα — το πακέτο ${esc(a.pkg.name)} δίνει ${a.pkg.quota}">⚠ Πάνω από το πακέτο</span>` : '',
+        a.bill ? `<span class="tkp-flag bill" title="Χωρίς πακέτο/συμβόλαιο και ${fmt1(a.rate)} tickets/μήνα · ${fmt1(a.hRate)} ώρες/μήνα">💶 Υποψήφιος για χρέωση</span>` : '',
+        a.clus.length ? `<span class="tkp-flag rep" title="${a.rep} tickets σε ${a.clus.length} θέματα που ξαναρωτήθηκαν">⟳ ${a.clus.length} ${a.clus.length === 1 ? 'θέμα ξανά' : 'θέματα ξανά'}</span>` : '',
+        a.pkg && a.pkg.name ? `<span class="tkp-flag pkg">${esc(a.pkg.name)}${a.pkg.quota ? ' · ' + a.pkg.quota + '/μήνα' : ''}</span>` : '',
+        a.pkg && a.pkg.contract ? `<span class="tkp-flag pkg" title="${esc(a.pkg.contract)}">Συμβόλαιο</span>` : '',
+        !a.pkg && a.cid ? `<span class="tkp-flag none">χωρίς πακέτο</span>` : ''].join('');
+      let h = `<div class="tkp-row${i < 3 ? ' top' : ''}${open ? ' open' : ''}" data-pcl="${esc(a.k)}" aria-expanded="${open}">
+        <div class="tkp-rank">${i + 1}</div><div class="tkp-av">${esc(ini(a.name))}</div>
+        <div style="min-width:0"><div class="tkp-name" title="${esc(a.name)}">${esc(a.name)}</div>
+          <div class="tkp-sub">${badges}${a.themes.filter(([t]) => t !== 'Αταξινόμητο').slice(0, 3).map(([t, n]) => `<span class="tkp-chip" title="${esc(t)}: ${n}">${esc(t)} · ${n}</span>`).join('')}</div></div>
+        <div class="tkp-k"><b>${a.n}</b><small>tickets · ${fmt1(a.rate)}/μήνα</small></div>
+        <div class="tkp-k m2"><b>${a.hours ? fmt1(a.hours) : '0'}<span style="font-size:11px;font-weight:600"> ώρ.</span></b><small>δουλειά μας</small></div>
+        <div class="tkp-k m3"><b>${a.msgs}</b><small>μηνύματα πελάτη</small></div>
+        <div class="tkp-spark" title="Ρυθμός στην περίοδο">${spark(a.rows, nd)}</div>
+        <div class="tkp-score"><div class="tkp-bar"><i style="width:${Math.max(4, a.score / maxS * 100).toFixed(1)}%"></i></div><small>πίεση <b style="color:var(--ink)">${fmt1(a.score)}</b></small></div>
+      </div>`;
+      if (open) {
+        const usage = a.pkg && a.pkg.quota ? Math.round(a.rate / a.pkg.quota * 100) : 0;
+        h += `<div class="tkp-det">
+          <div><h4>Επαναλαμβανόμενα θέματα</h4>
+            ${a.clus.length ? a.clus.map(c => { const rs = c.ids.map(id => list.find(r => r.id === id)).filter(Boolean);
+              const sp = Math.round((new Date(c.last + 'T12:00') - new Date(c.first + 'T12:00')) / 864e5);
+              return `<div class="tkp-cl"><div class="tkp-cl-h"><b>${c.words.length ? c.words.map(w => '«' + esc(wd(w)) + '»').join(' · ') : esc(c.theme || 'Ίδιο θέμα')}</b>
+                <span class="mut">${sp > 1 ? 'σε ' + sp + ' ημέρες' : sp === 1 ? 'σε 2 διαδοχικές ημέρες' : 'την ίδια μέρα'}${c.theme ? ' · ' + esc(c.theme) : ''}</span><span class="tkp-cl-n">×${rs.length}</span></div>
+                <div class="tkp-tl">${rs.map(tRow).join('')}</div></div>`; }).join('')
+              : `<div class="tkp-ok">✓ Κανένα θέμα δεν ξαναρωτήθηκε σε αυτή την περίοδο.</div>`}
+          </div>
+          <div><h4>Θέματα</h4>${rank('theme', a.themes, a.n, {n: 6})}
+            <div class="tkp-quota${a.over ? ' over' : ''}">${a.pkg && a.pkg.quota
+              ? `<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px"><b>Πακέτο ${esc(a.pkg.name)}</b><span>${fmt1(a.rate)} / ${a.pkg.quota} tickets τον μήνα · ${usage}%</span></div><div class="tkp-bar"><i style="width:${Math.min(100, usage)}%"></i></div>`
+              : `<div style="font-size:12px"><b>${a.pkg && a.pkg.contract ? esc(a.pkg.contract) : 'Χωρίς πακέτο υποστήριξης'}</b> · ${fmt1(a.rate)} tickets και ${fmt1(a.hRate)} ώρες δουλειάς τον μήνα${a.bill ? ' — <b style="color:#a86b00">καλή υποψηφιότητα για χρέωση</b>' : ''}.</div>`}</div>
+            <h4 style="margin-top:14px">Όλα τα tickets (${a.n})</h4><div class="tkp-tl">${[...a.rows].reverse().slice(0, 12).map(tRow).join('')}</div>
+            ${a.n > 12 ? `<div class="tks-note">+${a.n - 12} ακόμη — δες τα στην Επισκόπηση με επιλογή πελάτη.</div>` : ''}
+          </div></div>`;
+      }
+      return h;
+    };
+    return `
+      <div class="cl-tiles">
+        ${tile(cls.length, 'πελάτες με tickets', fmt1(tot / cls.length) + ' ticket ο καθένας', TKS_NEW, I.users)}
+        ${tile(Math.round(top5 / tot * 100) + '%', 'των tickets από τους 5 πρώτους', top5 + ' από ' + tot, '#7b5cd6', I.chart)}
+        ${tile(A.clus.length, 'θέματα που ξαναρωτήθηκαν', repT + ' tickets', TKS_CLOSED, I.ticket)}
+        ${tile(fmt1(hrs) + ' ώρ.', 'δουλειά σε tickets', hrs ? Math.round(hrs5 / hrs * 100) + '% στους 5 πρώτους' : '', '#16a26a', I.clock)}
+        ${tile(billN + overN, 'για συζήτηση χρέωσης', billN + ' χωρίς πακέτο · ' + overN + ' πάνω από πακέτο', billN + overN ? '#e2515f' : '#6b7a90', I.coin || I.ticket)}
+      </div>
+      <div class="tks-card">
+        <div class="tks-h"><b>Ποιος πιέζει την υποστήριξη</b><span class="mut">κλικ σε πελάτη → θέματα, επαναλήψεις, πακέτο</span></div>
+        <div class="tkp-legend"><b>Πίεση</b> = tickets + ώρες δουλειάς μας + tickets που ξαναρωτήθηκαν + ½ × μηνύματα του πελάτη.
+          <b>💶 Υποψήφιος για χρέωση</b>: χωρίς πακέτο/συμβόλαιο και ≥ 4 tickets ή ≥ 3 ώρες δουλειάς τον μήνα.
+          <b>⟳ Θέμα ξανά</b>: tickets του ίδιου πελάτη με το ίδιο αντικείμενο.</div>
+        <div class="tkp-list">${shown.map(row).join('')}</div>
+        ${cls.length > shown.length ? `<button class="btn btn-o btn-sm" data-pall="1" style="margin-top:10px">Όλοι οι πελάτες (${cls.length})</button>` : ''}
+      </div>`;
+  };
+
   /* Η γραμμή φίλτρων ξαναγράφεται ΜΟΝΟ όταν αλλάζει φίλτρο της — όχι όσο γράφεις στην αναζήτηση (κέρσορας). */
   const paint = () => { paintBar(); paintBody(); };
   const paintBar = () => {
@@ -184,6 +340,7 @@ R.tkstats = async function () {
     /* ΝΕΟ στοιχείο .fbar κάθε φορά: έτσι το κινητό (cnpFbarMobile) το συμπτύσσει στο «Φίλτρα» όπως παντού. */
     $('#tksBarW').innerHTML = `<div class="fbar" id="tksBar">`
       + `
+      <span class="tks-mode" role="group" aria-label="Προβολή">${[['overview', '📊 Επισκόπηση'], ['pressure', '🔥 Πίεση πελατών']].map(([k, l]) => `<button type="button" class="fchip${f.mode === k ? ' on' : ''}" data-mode="${k}">${l}</button>`).join('')}</span>
       ${fChip('Περίοδος', fSel('range', [['7', 'Τελευταίες 7 ημέρες'], ['30', 'Τελευταίες 30 ημέρες'], ['90', 'Τελευταίοι 3 μήνες'], ['180', 'Τελευταίοι 6 μήνες'], ['365', 'Τελευταίος χρόνος'], ['custom', 'Από – έως…']], f.range), false, '')}
       ${f.range === 'custom' ? fChip('Από – έως', `<input type="date" class="fchip-s" data-tk="from" value="${f.from || a}" style="width:126px"><span class="fchip-dash">–</span><input type="date" class="fchip-s" data-tk="to" value="${f.to || b}" style="width:126px">`, true, '') : ''}
       ${fChip('Κανάλι', fSel('ch', [['', '— όλα —']].concat(Object.entries(TKS_CH)), f.ch), !!f.ch, '')}
@@ -203,6 +360,7 @@ R.tkstats = async function () {
       `<span class="fchip on">${esc(PICK[k].label)}: <b>${esc(PICK[k].show ? PICK[k].show(v) : v)}</b><span class="fchip-x" data-unpick="${k}" title="Αφαίρεση">✕</span></span>`).join('')}
       <button class="fchip" data-unpick="*">Καθαρισμός</button>` : '';
     if (!D) { return; }
+    if (f.mode === 'pressure') { $('#tksBody').innerHTML = pressureHtml(list, nd); return; }
 
     /* πλακίδια — όλα μετρούν ΜΕ τα φίλτρα */
     const fr = list.map(r => r.firstH).filter(x => x !== null);
@@ -262,6 +420,10 @@ R.tkstats = async function () {
   c.innerHTML = `<div id="tksBarW"></div><div class="tks-chips" id="tksChips"></div><div id="tksBody"></div>`;
   /* ένα σημείο για τα κλικ (delegation) — η οθόνη ξαναζωγραφίζεται χωρίς να χάνει τίποτα */
   c.onclick = e => {
+    const md = e.target.closest('[data-mode]'); if (md) { f.mode = md.dataset.mode; paint(); return; }
+    const tko = e.target.closest('[data-tko]'); if (tko) { e.stopPropagation(); window.CNP.openTicketQuick(+tko.dataset.tko); return; }
+    const pcl = e.target.closest('[data-pcl]'); if (pcl) { f.open = f.open === pcl.dataset.pcl ? '' : pcl.dataset.pcl; paintBody(); return; }
+    if (e.target.closest('[data-pall]')) { f.pAll = 1; paintBody(); return; }
     const un = e.target.closest('[data-unpick]');
     if (un) { if (un.dataset.unpick === '*') { f.pick = {}; } else { delete f.pick[un.dataset.unpick]; } f.more = 0; paintBody(); return; }
     const pk = e.target.closest('[data-pk]'); if (pk) { togglePick(pk.dataset.pk, pk.dataset.pv); return; }
@@ -272,6 +434,17 @@ R.tkstats = async function () {
     if (e.target.closest('#tksMore')) { f.more += 100; paintBody(); return; }
     if (e.target.closest('#tksCsv')) {
       const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+      if (f.mode === 'pressure') {
+        const A = clientAgg(rows(), days().length);
+        const csv = [['Πελάτης', 'Tickets', 'Tickets/μήνα', 'Ώρες δουλειάς', 'Μηνύματα πελάτη', 'Tickets σε επανάληψη', 'Θέματα ξανά', 'Πίεση', 'Πακέτο', 'Όριο/μήνα', 'Σήμανση', 'Κύρια θέματα']]
+          .concat(A.list.map(a => [a.name, a.n, fmt1(a.rate), fmt1(a.hours), a.msgs, a.rep, a.clus.map(c => c.words.map(wd).join(' ')).join(' | '), fmt1(a.score),
+            a.pkg ? (a.pkg.name || a.pkg.contract || '') : '', a.pkg && a.pkg.quota ? a.pkg.quota : '', [a.over ? 'Πάνω από πακέτο' : '', a.bill ? 'Υποψήφιος για χρέωση' : ''].filter(Boolean).join(', '),
+            a.themes.slice(0, 3).map(([t, n]) => t + ' (' + n + ')').join(', ')]))
+          .map(l => l.map(q).join(';')).join('\r\n');
+        const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'}));
+        const [x, y] = span(); a.download = 'piesi-pelaton-' + x + '_' + y + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        return;
+      }
       const csv = [['Ημερομηνία', 'Ώρα', 'Ticket', 'Τίτλος', 'Πελάτης', 'Θέμα', 'Αιτία', 'Κανάλι', 'Τμήμα', 'Κατάσταση', 'Εργασία', '1η απάντηση (ώρες)', 'Έκλεισε']]
         .concat(rows().map(r => [r.d, r.h + ':00', r.tid, r.title, r.client, themeOf(r), r.cause, TKS_CH[r.ch] || r.ch, r.dept, r.status, r.taskSt, r.firstH, r.closedAt || '']))
         .map(l => l.map(q).join(';')).join('\r\n');
