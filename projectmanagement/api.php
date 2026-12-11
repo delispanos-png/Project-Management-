@@ -14576,8 +14576,7 @@ case 'tickets':
         if ($view === 'mine') {
             $tq->where('flag', $adminId);
         } elseif ($view === 'unassigned') {
-            $tq->where(function ($w) { $w->where('flag', 0)->orWhereNull('flag'); })
-                ->whereRaw('NOT ' . cnp_tk_held_sql('tbltickets'));
+            $tq->whereRaw('NOT ' . cnp_tk_held_sql('tbltickets'));   // = Προθάλαμος: κανείς δεν το κρατά (όχι το flag)
         }
     }
     /* Υπεύθυνοι tickets: όλα. Πλήρης πρόσβαση: όλα ΕΚΤΟΣ από τα χωρίς ανάθεση. Χειριστές: μόνο τα δικά τους.
@@ -14638,7 +14637,7 @@ case 'tickets':
         $c = Capsule::selectOne("SELECT
                 SUM($own) AS open_,
                 SUM(t.flag = ?) AS mine,
-                SUM(COALESCE(t.flag, 0) = 0 AND NOT " . cnp_tk_held_sql('t') . " AND " . ($TKM ? '1' : '0') . ") AS unassigned,
+                SUM(NOT " . cnp_tk_held_sql('t') . " AND " . ($TKM ? '1' : '0') . ") AS unassigned,
                 SUM(($own) AND $ours) AS waiting,
                 SUM(($own) AND NOT $ours) AS wclient
             FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled', 'Resolved')", [(int) $adminId]);
