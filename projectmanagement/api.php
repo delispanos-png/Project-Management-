@@ -1625,6 +1625,24 @@ function cnp_phone_minutes($adminId, $from, $to)
     return $out;
 }
 
+/** ΟΡΙΣΜΟΣ «χρόνος στο τηλέφωνο» (12/12/2026): ομιλία 3CX ανά χειριστή στο διάστημα — ΧΩΡΙΣΤΑ από τον
+    καταγεγραμμένο χρόνο, σε ΟΛΕΣ τις οθόνες ανθρώπων (καλυμμένος = καταγεγραμμένος + τηλέφωνο).
+    @return array adminId => λεπτά */
+function cnp_phone_by(array $ids, $from, $to)
+{
+    $ids = array_values(array_filter(array_map('intval', $ids)));
+    $out = [];
+    if (!$ids) { return $out; }
+    try {
+        foreach (Capsule::table('mod_cpm_calls')->whereIn('admin_id', $ids)->where('talk_seconds', '>', 0)
+            ->where('started_at', '>=', $from . ' 00:00:00')->where('started_at', '<=', $to . ' 23:59:59')
+            ->selectRaw('admin_id, SUM(talk_seconds) s')->groupBy('admin_id')->get() as $r) {
+            $out[(int) $r->admin_id] = (int) round(((int) $r->s) / 60);
+        }
+    } catch (\Throwable $e) { }
+    return $out;
+}
+
 function cnp_product_usage()
 {
     $out = [];
@@ -6073,6 +6091,8 @@ case 'task':
         'billApprover' => ['me' => cnp_can_approve_billing($adminId, $FULL),
             'name' => cnp_billing_approver() ? Db::adminName(cnp_billing_approver()) : ''],
         'comments' => $comments, 'timelogs' => $logs, 'total' => Db::taskMinutes($t->id),
+        /* χρονόμετρα που τρέχουν τώρα — ΧΩΡΙΣΤΑ, αλλά μετρούν στη μπάρα εκτίμησης όπως στον έλεγχο υπέρβασης (Overrun::taskSpent) */
+        'live' => Overrun::runningMinutes([(int) $t->id], time()),
         /* Ιστορικό από GoodDay (μόνο-ανάγνωση, αρχικός συγγραφέας & ώρα) — όχι ο φάκελος. */
         'ext' => GoodDayImport::forTask($t->id, function ($id) { return Db::adminName((int) $id); }),
         'check' => $check, 'activity' => $acts, 'ticket' => $ticket,
@@ -6723,6 +6743,7 @@ case 'myday':
                     ->where(function ($q) use ($aid) { $q->where('action_user', $aid)->orWhere(function ($x) use ($aid) {
                         $x->where('assignee', $aid)->where(function ($y) { $y->whereNull('action_user')->orWhere('action_user', 0); }); }); })->count(),
                 'minsToday' => $minsT,
+                'phoneToday' => cnp_phone_by([$aid], date('Y-m-d'), date('Y-m-d'))[$aid] ?? 0,
             ];
         }
         /* Πρώτα όσοι δουλεύουν τώρα, μετά οι διαθέσιμοι, τελευταίοι οι εκτός. */
@@ -6807,7 +6828,8 @@ case 'myday':
         'pending' => $pendNow,
         'notifs' => $notifs, 'stats' => ['tickets' => count($myTickets),
             'nearSla' => count(array_filter($myTickets, function ($t) { return $t['slaDue'] && strtotime($t['slaDue']) < strtotime('+24 hours'); })),
-            'tasks' => $myOpen, 'dueToday' => $dueToday, 'minsToday' => $minsToday],
+            'tasks' => $myOpen, 'dueToday' => $dueToday, 'minsToday' => $minsToday,
+            'phoneToday' => cnp_phone_by([$adminId], date('Y-m-d'), date('Y-m-d'))[$adminId] ?? 0],
         /* Η σύνοψη της ημέρας χτίζεται από ό,τι ΗΔΗ μετρήθηκε παραπάνω — κανένα
            δεύτερο ερώτημα στη βάση για να πούμε «καλημέρα». */
         'greet' => cnp_greeting($adminId, [
@@ -7410,6 +7432,9 @@ case 'myteam':                           // Η ομάδα μου — η οθόν
         $k = (int) $r->admin_id;
         if (isset($loadM[$k])) { $loadM[$k]['weekMins'] = (int) $r->m; }
     }
+    foreach (cnp_phone_by($memM, date('Y-m-d', $nowM - 7 * 86400), date('Y-m-d')) as $k => $pm) {
+        if (isset($loadM[$k])) { $loadM[$k]['weekPhone'] = $pm; }
+    }
     usort($loadM, function ($a, $b) { return [$b['late'], $b['open']] <=> [$a['late'], $a['open']]; });
 
     /* ── 3. Καθυστερήσεις & μεταθέσεις ── */
@@ -7460,6 +7485,9 @@ case 'myteam':                           // Η ομάδα μου — η οθόν
             ->where('created_at', '>=', $todayM . ' 00:00:00')
             ->groupBy('admin_id')->get(['admin_id', Capsule::raw('SUM(minutes) as m')]) as $r) {
             if (isset($laneM[(int) $r->admin_id])) { $laneM[(int) $r->admin_id]['todayMins'] = (int) $r->m; }
+        }
+        foreach (cnp_phone_by($memM, $todayM, $todayM) as $k => $pm) {
+            if (isset($laneM[$k])) { $laneM[$k]['todayPhone'] = $pm; }
         }
     }
     $seenM = [];
@@ -7698,8 +7726,9 @@ case 'kpi':
     $agents = [];
     foreach (Db::admins() as $a) {
         $agents[(int) $a->id] = ['id' => (int) $a->id, 'name' => trim($a->firstname . ' ' . $a->lastname),
-            'ini' => initials($a->firstname . ' ' . $a->lastname), 'open' => 0, 'replies' => 0, 'done' => 0, 'mins' => 0];
+            'ini' => initials($a->firstname . ' ' . $a->lastname), 'open' => 0, 'replies' => 0, 'done' => 0, 'mins' => 0, 'phone' => 0];
     }
+    foreach (cnp_phone_by(array_keys($agents), date('Y-m-d'), date('Y-m-d')) as $k => $pm) { if (isset($agents[$k])) { $agents[$k]['phone'] = $pm; } }
     foreach (Defs::tkHolders() as $hK) {   // ΟΡΙΣΜΟΣ: tickets που ΚΡΑΤΑ (όχι το flag)
         if ($hK && isset($agents[$hK])) { $agents[$hK]['open']++; }
     }
@@ -7836,6 +7865,7 @@ case 'activity':
                 ->whereRaw(Defs::tkOpenSql('tbltickets'))->count(),
             'minsToday' => (int) Capsule::table('mod_cpm_timelogs')->where('admin_id', $aid)
                 ->where('running', 0)->where('created_at', '>=', $today0)->sum('minutes'),
+            'phoneToday' => cnp_phone_by([$aid], date('Y-m-d'), date('Y-m-d'))[$aid] ?? 0,
             'doneToday' => (int) Capsule::table('mod_cpm_tasks')->where('completed_by', $aid)
                 ->where('completed_at', '>=', $today0)->whereNotIn('status_id', Db::statusIds(['cancel']))->count(),
             'lastAt' => $lastAct ? $lastAct->created_at : null,
@@ -7915,6 +7945,7 @@ case 'activity':
                 ->whereRaw("COALESCE(admin,'') <> ''")->count(),
             'minsToday' => (int) Capsule::table('mod_cpm_timelogs')->where('running', 0)
                 ->where('created_at', '>=', $today0)->sum('minutes'),
+            'phoneToday' => array_sum(cnp_phone_by(array_map(function ($x) { return (int) $x['id']; }, $people), date('Y-m-d'), date('Y-m-d'))),
             'newTickets' => (int) Capsule::table('tbltickets')->where('date', '>=', $today0)->count(),
         ]]);
 
@@ -10245,7 +10276,7 @@ case 'billing_pending':                   // η ουρά εγκρίσεων — 
         ->groupBy('t.id', 't.title', 't.project_id', 't.assignee', 't.type_id')
         ->orderBy('t.id', 'desc')->limit(50)
         ->get(['t.id', 't.title', 't.project_id', 't.assignee', 't.type_id',
-            Capsule::raw('SUM(l.minutes) as mins'), Capsule::raw('MAX(l.created_at) as last_at'),
+            Capsule::raw('SUM(l.minutes) as mins'), Capsule::raw('SUM(COALESCE(l.charged_minutes, l.minutes)) as charged'), Capsule::raw('MAX(l.created_at) as last_at'),
             /* Ποιοι ΚΑΤΕΓΡΑΨΑΝ τον χρεώσιμο χρόνο — όχι ο ανάδοχος της εργασίας (28/9/2026). */
             Capsule::raw('GROUP_CONCAT(DISTINCT l.admin_id) as loggers')]);
     $items9 = [];
@@ -10254,7 +10285,7 @@ case 'billing_pending':                   // η ουρά εγκρίσεων — 
             continue;                       // bug: δεν ζητάμε ποτέ έγκριση χρέωσης
         }
         $items9[] = ['id' => (int) $r->id, 'title' => $r->title,
-            'mins' => (int) $r->mins, 'at' => $r->last_at,
+            'mins' => (int) $r->mins, 'charged' => (int) $r->charged, 'at' => $r->last_at,   // δουλεμένος / χρεωμένος (με στρογγύλευση)
             'who' => implode(', ', array_map(function ($a) { return Db::adminName((int) $a); },
                 array_filter(explode(',', (string) $r->loggers)))),
             'project' => $r->project_id
@@ -12391,6 +12422,9 @@ case 'time':
             'pname' => cnp_pn($r->project_name), 'pcolor' => $r->project_color ?: '#8595ac'];
     }
 
+    /* χρόνος στο τηλέφωνο — ΧΩΡΙΣΤΑ (ΟΡΙΣΜΟΣ cnp_phone_by), ίδιος με Δραστηριότητα / Η ομάδα μου / KPI */
+    $phIds = $fa ? [$fa] : Capsule::table('tbladmins')->where('disabled', 0)->pluck('id')->all();
+    $tot['phone'] = array_sum(cnp_phone_by($phIds, $from, $to));
     out(['from' => $from, 'to' => $to, 'entries' => $entries, 'totals' => $tot,
         'agg' => $agg, 'running' => $running, 'now' => date('c'), 'canTeam' => $canTeam,
         'byTask' => array_values($byTask), 'done' => $doneList, 'acts' => $acts]);
@@ -15242,7 +15276,8 @@ case 'triage':                          // 🎯 Πλάνο ημέρας — πρ
     }
     $rows9 = Capsule::table('tbltickets')
         ->whereRaw(Defs::tkOpenSql('tbltickets'))
-        ->get(['id', 'tid', 'title', 'userid', 'name', 'urgency', 'status', 'date', 'lastreply', 'flag']);
+        ->get(['id', 'tid', 'title', 'userid', 'name', 'urgency', 'status', 'date', 'lastreply', 'flag',
+            Capsule::raw(Defs::tkOursSql('tbltickets') . ' AS ours')]);
     $ids9 = array_map(function ($r) { return (int) $r->id; }, $rows9->all());
     // ποιος μίλησε τελευταίος; (admin κενό = πελάτης)
     $lastAdmin = [];
@@ -15259,7 +15294,7 @@ case 'triage':                          // 🎯 Πλάνο ημέρας — πρ
         $u = ['High' => 30, 'Medium' => 15, 'Low' => 5][$t9->urgency] ?? 10;
         $why['urgency'] = $u;
         // 2) περιμένει απάντησή μας + πόσο
-        $waiting = !array_key_exists((int) $t9->id, $lastAdmin) ? true : !$lastAdmin[(int) $t9->id];
+        $waiting = (bool) (int) $t9->ours;   // ΟΡΙΣΜΟΣ «περιμένει εμάς» = ίδιος με Tickets / Ανάλυση
         $wh = max(0, ($now - strtotime($t9->lastreply)) / 3600);
         $w = $waiting ? min(30, round($wh * 1.5, 1)) : 0;
         $why['wait'] = $w;
@@ -15436,7 +15471,8 @@ case 'mynext':                          /* Προσωπικό top-3 με αρι�
     }
     $rows9 = Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))
         ->where(function ($q9) use ($adminId) { $q9->whereIn('id', Defs::tkMine($adminId) ?: [0])->orWhereRaw('NOT ' . Defs::tkHeldSql('tbltickets')); })
-        ->get(['id', 'tid', 'title', 'userid', 'name', 'urgency', 'date', 'lastreply', 'flag']);
+        ->get(['id', 'tid', 'title', 'userid', 'name', 'urgency', 'date', 'lastreply', 'flag',
+            Capsule::raw(Defs::tkOursSql('tbltickets') . ' AS ours')]);
     $ids9 = array_map(function ($r) { return (int) $r->id; }, $rows9->all());
     $lastAdmin = [];
     if ($ids9) {
@@ -15447,7 +15483,7 @@ case 'mynext':                          /* Προσωπικό top-3 με αρι�
     $list9 = [];
     foreach ($rows9 as $t9) {
         $u = ['High' => 30, 'Medium' => 15, 'Low' => 5][$t9->urgency] ?? 10;
-        $waiting = !($lastAdmin[(int) $t9->id] ?? false);
+        $waiting = (bool) (int) $t9->ours;   // ΟΡΙΣΜΟΣ «περιμένει εμάς»
         $w = $waiting ? min(30, round(max(0, ($now - strtotime($t9->lastreply)) / 3600) * 1.5, 1)) : 0;
         $sv = 0;
         if (isset($slaBy[(int) $t9->id]) && !$slaBy[(int) $t9->id]->first_response_at) {

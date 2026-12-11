@@ -516,7 +516,8 @@ R.activity = async function () {
             ${p.openTasks ? `<span title="ανοιχτές εργασίες">${I.checkSquare} ${p.openTasks}</span>` : ''}
             ${p.ball ? `<span title="περιμένουν ενέργειά του" style="color:var(--warn)">${I.zap} ${p.ball}</span>` : ''}
             ${p.tickets ? `<span title="tickets που χειρίζεται">${I.ticket} ${p.tickets}</span>` : ''}
-            ${p.minsToday ? `<span title="χρόνος σήμερα" style="color:var(--brand)">${I.clock} ${actHm(p.minsToday)}</span>` : ''}
+            ${p.minsToday ? `<span title="καταγεγραμμένος χρόνος σήμερα" style="color:var(--brand)">${I.clock} ${actHm(p.minsToday)}</span>` : ''}
+            ${p.phoneToday ? `<span title="στο τηλέφωνο σήμερα (3CX)" style="color:var(--info)">📞 ${actHm(p.phoneToday)}</span>` : ''}
             ${p.doneToday ? `<span title="έκλεισε σήμερα" style="color:var(--ok)">✓ ${p.doneToday}</span>` : ''}
           </div>
         </div></div>`;
@@ -548,7 +549,7 @@ R.activity = async function () {
     <div style="display:flex;gap:11px;flex-wrap:wrap;align-items:center;margin-bottom:16px">
       ${actStat(I.users, s.online + '/' + s.team, 'στην εφαρμογή τώρα', s.online ? 'var(--ok)' : 'var(--mut)')}
       ${actStat(I.play, s.working, s.working === 1 ? 'δουλεύει αυτή τη στιγμή' : 'δουλεύουν αυτή τη στιγμή', s.working ? 'var(--brand)' : 'var(--mut)')}
-      ${actStat(I.clock, actHm(s.minsToday), 'χρόνος σήμερα', 'var(--violet)')}
+      ${actStat(I.clock, actHm(s.minsToday), s.phoneToday ? 'καταγεγραμμένος σήμερα · 📞 ' + actHm(s.phoneToday) + ' τηλέφωνο' : 'καταγεγραμμένος χρόνος σήμερα', 'var(--violet)')}
       ${actStat(I.ticket, s.repliesToday, 'απαντήσεις σήμερα', 'var(--info)')}
       ${actStat(I.checkSquare, s.doneToday, 'έκλεισαν σήμερα', s.doneToday ? 'var(--ok)' : 'var(--mut)')}
     </div>
@@ -1253,7 +1254,7 @@ R.myteam = async function () {
     <td style="text-align:center">${l.today || '—'}</td>
     <td style="text-align:center;${l.noDate ? 'color:var(--warn)' : ''}">${l.noDate || '—'}</td>
     <td style="text-align:right">${l.est ? hm(l.est) : '—'}</td>
-    <td style="text-align:right">${l.weekMins ? hm(l.weekMins) : '—'}</td></tr>`;
+    <td style="text-align:right" title="καταγεγραμμένος 7 ημερών${l.weekPhone ? ' + ' + hm(l.weekPhone) + ' τηλέφωνο' : ''}">${l.weekMins ? hm(l.weekMins) : '—'}${l.weekPhone ? `<div class="mut" style="font-size:11px">📞 ${hm(l.weekPhone)}</div>` : ''}</td></tr>`;
 
   const lateRow = t => `<tr data-mtgo="${t.id}" style="cursor:pointer">
     <td><span class="kb-dot" style="background:${t.color}"></span> <b>${esc(t.title)}</b>
@@ -1338,6 +1339,7 @@ R.myteam = async function () {
       </div>
       <span class="pill pill-mut">${l.tasks.length} ${l.tasks.length === 1 ? 'εργασία' : 'εργασίες'}</span>
       ${l.todayMins ? `<span class="pill" style="background:var(--ok);color:#fff">${hm(l.todayMins)} σήμερα</span>` : ''}
+      ${l.todayPhone ? `<span class="pill pill-mut" title="στο τηλέφωνο σήμερα (3CX)">📞 ${hm(l.todayPhone)}</span>` : ''}
     </div>
     ${l.tasks.length ? `<div class="ln-body">${l.tasks.map(laneTask).join('')}</div>` : ''}
   </div>`;

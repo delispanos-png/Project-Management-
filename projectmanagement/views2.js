@@ -750,7 +750,8 @@ R.time = async function () {
   $('#tRes').innerHTML = `
   <div class="grid g4" style="margin:14px 0 2px">
     <div class="stat info"><b>${fmtMin(d.totals.w)}</b><small>Σύνολο εργασίας${
-      anyRun ? ` · <b class="t-run" data-grp="all">${fmtMin(d.totals.r)}</b> σε εξέλιξη` : ''}</small></div>
+      anyRun ? ` · <b class="t-run" data-grp="all">${fmtMin(d.totals.r)}</b> σε εξέλιξη` : ''}${
+      d.totals.phone ? ` · <span title="Ομιλία στο τηλεφωνικό κέντρο (3CX) — χωριστά από τον καταγεγραμμένο χρόνο">📞 ${fmtMin(d.totals.phone)} τηλέφωνο</span>` : ''}</small></div>
     <div class="stat warn"><b>${fmtMin(d.totals.b)}</b><small>Χρεώσιμα</small></div>
     <div class="stat"><b>${fmtMin(d.totals.nb)}</b><small>Χωρίς χρέωση</small></div>
     <div class="stat bad"><b>${fmtMin(d.totals.c)}</b><small>Χρεώθηκαν (προαγορά)</small></div>

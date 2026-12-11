@@ -82,7 +82,7 @@ class Overrun
     /* ───────────────────────── μετρήσεις ───────────────────────── */
 
     /** Λεπτά που τρέχουν ΤΩΡΑ στο(α) χρονόμετρο(α) των εργασιών — η υπέρβαση συμβαίνει ζωντανά. */
-    private static function runningMinutes(array $taskIds, $now)
+    public static function runningMinutes(array $taskIds, $now)
     {
         if (!$taskIds) { return 0; }
         $m = 0;
