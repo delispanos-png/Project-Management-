@@ -185,6 +185,7 @@ $v = cnp_asset_version();
 <script type="module" src="views9.js?v=<?= htmlspecialchars($v) ?>"></script>
 <script type="module" src="views11.js?v=<?= htmlspecialchars($v) ?>"></script>
 <script type="module" src="views12.js?v=<?= htmlspecialchars($v) ?>"></script>
+<script type="module" src="views13.js?v=<?= htmlspecialchars($v) ?>"></script>
 <script type="module" src="help.js?v=<?= htmlspecialchars($v) ?>"></script>
 </body>
 </html>

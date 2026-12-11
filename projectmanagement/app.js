@@ -609,6 +609,8 @@ function renderShell() {
     ]],
     ['Υποστήριξη', 'τα αιτήματα που περιμένουν απάντηση', [
       ['inbox', I.ticket, 'Tickets', 'support.tickets'],
+      /* Ανάλυση tickets (11/12/2026): βλέπει ΟΛΑ τα tickets → μόνο υπεύθυνοι tickets / Full (ίδιο με τον server). */
+      ...((S.boot.me && (S.boot.me.tkMgr || S.boot.me.full)) ? [['tkstats', I.chart, 'Ανάλυση tickets', 'support.tickets']] : []),
       ['calllog', I.phone, 'Καταγραφές κλήσεων', 'support.calllog'],
       ['complaints', I.alert, 'Παράπονα', 'support.complaints'],
       ['knowledge', I.book, 'Βάση γνώσης', 'support.kb'],

@@ -5059,7 +5059,7 @@ function cnp_action_cap($action)
         $add('clients.offers|projects.portfolio.edit', ['project_from_offer']);
 
         /* ── ΥΠΟΣΤΗΡΙΞΗ ── */
-        $add('support.tickets', ['tickets', 'ticket', 'ticket_att', 'ticket_new_meta', 'ticket_client_find']);
+        $add('support.tickets', ['tickets', 'ticket', 'ticket_att', 'ticket_new_meta', 'ticket_client_find', 'tk_stats']);
         $add('support.tickets.edit', ['ticket_new']);   // νέο ticket εκ μέρους πελάτη (11/12/2026)
         /* (05/11/2026) Ήταν ανοιχτά σε όλους, ενώ σερβίρουν δεδομένα tickets. Το ksearch δείχνει tickets μόνο με support.tickets. */
         $add('support.tickets', ['ai_suggest', 'ai_summary', 'mynext']);
@@ -18485,6 +18485,99 @@ case 'chat_status':                     // Χειροκίνητη δήλωση �
     out(['ok' => true, 'presence' => cnp_presence($adminId), 'pbx' => $syncM]);
 
 /* ============ 🏷 ΚΑΤΗΓΟΡΙΟΠΟΙΗΣΗ TICKETS (root-cause) ============ */
+case 'tk_stats':                         /* 📊 ΑΝΑΛΥΣΗ TICKETS (11/12/2026): πόσα ανά ημέρα, από ποιους πελάτες,
+      για ποιο πρόβλημα, από ποιο κανάλι — να φαίνεται τι συμβαίνει καθημερινά. Επιστρέφει ΓΡΑΜΜΕΣ
+      (ένα ticket = μία γραμμή) και η οθόνη ομαδοποιεί/φιλτράρει επιτόπου: κλικ σε ημέρα/πελάτη/τομέα
+      → αμέσως, χωρίς νέο αίτημα. Βλέπουν ΟΛΑ τα tickets, άρα μόνο υπεύθυνοι tickets ή Full. */
+    if (!$FULL && !cnp_is_ticket_manager($adminId)) {
+        fail('Η ανάλυση tickets είναι για τους υπεύθυνους tickets', 403);
+    }
+    $ymd = function ($v, $def) { return preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $v) ? (string) $v : $def; };
+    $sF = $ymd($_GET['from'] ?? '', date('Y-m-d', strtotime('-29 days')));
+    $sT = $ymd($_GET['to'] ?? '', date('Y-m-d'));
+    if ($sT < $sF) { [$sF, $sT] = [$sT, $sF]; }
+    if ((strtotime($sT) - strtotime($sF)) / 86400 > 730) { $sF = date('Y-m-d', strtotime($sT . ' -730 days')); }
+    $sTk = Capsule::table('tbltickets')->where('date', '>=', $sF . ' 00:00:00')->where('date', '<=', $sT . ' 23:59:59')
+        ->where('merged_ticket_id', 0)
+        ->orderBy('date')->limit(5000)
+        ->get(['id', 'tid', 'did', 'userid', 'name', 'title', 'status', 'date', 'urgency', 'flag']);
+    $sIds = array_map(function ($t) { return (int) $t->id; }, $sTk->all());
+    $sCh = $sIds ? Db::ticketChannels($sIds) : [];
+    $sCls = $sIds ? Capsule::table('mod_cpm_ticket_class')->whereIn('ticketid', $sIds)->get()->keyBy('ticketid')->all() : [];
+    $sTask = $sIds ? Capsule::table('mod_cpm_tasks')->whereIn('ticketid', $sIds)->orderBy('id')
+        ->get(['ticketid', 'id', 'product_id', 'status_id'])->keyBy('ticketid')->all() : [];
+    /* Πρώτη απάντηση ΑΝΘΡΩΠΟΥ μας (όχι αυτόματη υπενθύμιση/κλείσιμο του συστήματος). */
+    $sFirst = $sIds ? Capsule::table('tblticketreplies')->whereIn('tid', $sIds)->where('admin', '!=', '')
+        ->groupBy('tid')->select('tid', Capsule::raw('MIN(date) AS d'))->pluck('d', 'tid')->all() : [];
+    /* Πότε έκλεισε/ολοκληρώθηκε. Το WHMCS ΔΕΝ γράφει πάντα «Status changed to Closed» (π.χ. κλείσιμο μέσω
+       API) — άρα η πιο πρόσφατη από: ημερολόγιο (Closed/Resolved/Auto Closed), ολοκλήρωση εργασίας,
+       αυτόματο κλείσιμο 5 ημερών, τελευταία απάντηση. Μόνο για ΚΛΕΙΣΤΑ/ΟΛΟΚΛΗΡΩΜΕΝΑ tickets. */
+    $closedAtOf = function (array $ids) {
+        $ids = array_values(array_filter(array_map('intval', $ids)));
+        if (!$ids) { return []; }
+        $o = [];
+        $bump = function ($id, $d) use (&$o) { if ($d && (!isset($o[$id]) || $d > $o[$id])) { $o[$id] = (string) $d; } };
+        foreach (Capsule::table('tbltickets')->whereIn('id', $ids)->get(['id', 'lastreply', 'date']) as $t) { $bump((int) $t->id, $t->lastreply ?: $t->date); }
+        foreach (Capsule::table('tblticketlog')->whereIn('tid', $ids)
+            ->where(function ($q) { $q->where('action', 'like', 'Status changed to Closed%')->orWhere('action', 'like', 'Status changed to Resolved%')
+                ->orWhere('action', 'like', 'Ticket Auto Closed%'); })
+            ->groupBy('tid')->select('tid', Capsule::raw('MAX(date) AS d'))->get() as $x) { $bump((int) $x->tid, $x->d); }
+        foreach (Capsule::table('mod_cpm_tasks')->whereIn('ticketid', $ids)->whereNotNull('completed_at')
+            ->groupBy('ticketid')->select('ticketid', Capsule::raw('MAX(completed_at) AS d'))->get() as $x) { $bump((int) $x->ticketid, $x->d); }
+        if (Capsule::schema()->hasTable('mod_cpm_ticket_idle')) {
+            foreach (Capsule::table('mod_cpm_ticket_idle')->whereIn('ticket_id', $ids)->whereNotNull('closed_at')
+                ->groupBy('ticket_id')->select('ticket_id', Capsule::raw('MAX(closed_at) AS d'))->get() as $x) { $bump((int) $x->ticket_id, $x->d); }
+        }
+        return $o;
+    };
+    $sDoneIds = [];
+    foreach ($sTk as $t) { if (in_array((string) $t->status, ['Closed', 'Resolved'], true)) { $sDoneIds[] = (int) $t->id; } }
+    $sClosedAt = $closedAtOf($sDoneIds);
+    $sCats = Capsule::table('mod_cpm_ticket_cats')->get(['id', 'kind', 'name', 'color'])->keyBy('id')->all();
+    $sProds = Capsule::table('mod_cpm_products')->get(['id', 'name', 'color'])->keyBy('id')->all();
+    $sDepts = Capsule::table('tblticketdepartments')->pluck('name', 'id')->all();
+    $sStNames = Capsule::table('mod_cpm_statuses')->pluck('title', 'id')->all();
+    $sCl = [];
+    $sRows = [];
+    foreach ($sTk as $t) {
+        $id = (int) $t->id;
+        $uid = (int) $t->userid;
+        $cn = $uid ? ($sCl[$uid] ?? ($sCl[$uid] = (string) clientLabel($uid))) : (trim((string) $t->name) ?: 'Χωρίς πελάτη');
+        $c = $sCls[$id] ?? null;
+        $tk = $sTask[$id] ?? null;
+        $pid = (int) (($c->product_id ?? 0) ?: ($tk->product_id ?? 0));
+        $ts = strtotime((string) $t->date);
+        $fr = isset($sFirst[$id]) ? round((strtotime($sFirst[$id]) - $ts) / 3600, 1) : null;
+        $sRows[] = [
+            'id' => $id, 'tid' => (string) $t->tid, 'd' => date('Y-m-d', $ts), 'h' => (int) date('G', $ts), 'dow' => (int) date('N', $ts),
+            'cid' => $uid, 'client' => html_entity_decode($cn, ENT_QUOTES, 'UTF-8'), 'title' => html_entity_decode((string) $t->title, ENT_QUOTES, 'UTF-8'),
+            'status' => (string) $t->status, 'urg' => (string) $t->urgency,
+            'dept' => (string) ($sDepts[(int) $t->did] ?? '—'), 'ch' => $sCh[$id] ?? 'team',
+            'area' => ($c && $c->area_id && isset($sCats[$c->area_id])) ? $sCats[$c->area_id]->name : '',
+            'cause' => ($c && $c->cause_id && isset($sCats[$c->cause_id])) ? $sCats[$c->cause_id]->name : '',
+            'prod' => ($pid && isset($sProds[$pid])) ? $sProds[$pid]->name : '',
+            'task' => $tk ? (int) $tk->id : 0, 'taskSt' => $tk ? (string) ($sStNames[(int) $tk->status_id] ?? '') : '',
+            'flag' => (int) $t->flag ? Db::adminName((int) $t->flag) : '',
+            'firstH' => $fr !== null && $fr >= 0 ? $fr : null,
+            'closedAt' => isset($sClosedAt[$id]) && in_array((string) $t->status, ['Closed', 'Resolved'], true) ? substr($sClosedAt[$id], 0, 10) : null,
+        ];
+    }
+    /* Κλεισίματα ΑΝΑ ΗΜΕΡΑ του διαστήματος — όποτε κι αν είχε ανοίξει το ticket (το κλείσιμο είναι πάντα
+       μετά την τελευταία απάντηση, άρα αρκούν όσα είχαν κίνηση ως 120 ημέρες πριν την αρχή). */
+    $sCand = Capsule::table('tbltickets')->whereIn('status', ['Closed', 'Resolved'])->where('merged_ticket_id', 0)
+        ->where('lastreply', '>=', date('Y-m-d', strtotime($sF . ' -120 days')))->where('date', '<=', $sT . ' 23:59:59')->pluck('id')->all();
+    $sClosedDays = [];
+    foreach ($closedAtOf($sCand) as $cd) {
+        $dd = substr($cd, 0, 10);
+        if ($dd >= $sF && $dd <= $sT) { $sClosedDays[$dd] = ($sClosedDays[$dd] ?? 0) + 1; }
+    }
+    $sColors = [];
+    foreach ($sCats as $cc) { $sColors['a:' . $cc->name] = $cc->color; }
+    foreach ($sProds as $pp) { if (!empty($pp->color)) { $sColors['p:' . $pp->name] = $pp->color; } }
+    out(['from' => $sF, 'to' => $sT, 'rows' => $sRows, 'closedDays' => array_map('intval', $sClosedDays),
+        'openNow' => (int) Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Resolved', 'Cancelled'])->where('merged_ticket_id', 0)->count(),
+        'colors' => $sColors]);
+
 case 'ticket_classify':                 // ο διαχειριστής/επικεφαλής ταξινομεί
     if (!cnp_can_classify_tickets($adminId, $FULL)) {
         fail('Μόνο διαχειριστής ή επικεφαλής ταξινομεί tickets', 403);

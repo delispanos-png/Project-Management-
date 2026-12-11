@@ -2001,6 +2001,24 @@ const HELP = [
   <p>Τα δικαιώματά σου φαίνονται στο <b>«Το προφίλ μου» → Τα δικαιώματά μου</b>.
   Ορίζονται από διαχειριστή στο <b>Διοίκηση → Ομάδες</b>.</p>` },
 
+{id: 'tkstats', icon: I.chart, title: 'Ανάλυση tickets', html: `
+  <p class="lead">Τι συμβαίνει κάθε μέρα στην υποστήριξη: <b>πόσα tickets ήρθαν</b> και <b>πόσα κλείσαμε</b>,
+  <b>από ποιους πελάτες</b>, <b>για ποιο θέμα</b>, από ποιο κανάλι και ποιες ώρες. Τη βλέπουν μόνο οι
+  υπεύθυνοι tickets, γιατί μετράει όλα τα tickets.</p>
+  <h3>Πώς διαβάζεται</h3>
+  <ul>
+    <li><b>Ανά ημέρα</b>: μπλε = νέα tickets της ημέρας, πορτοκαλί = όσα έκλεισαν εκείνη τη μέρα. Σάββατο/Κυριακή σκιασμένα.</li>
+    <li><b>Πελάτες</b>: ποιοι μας έγραψαν περισσότερο στην περίοδο.</li>
+    <li><b>Για ποιο θέμα</b>: ο τομέας ή το προϊόν του ticket, η αιτία, ή οι <b>λέξεις που επαναλαμβάνονται στους τίτλους</b>
+      — χρήσιμο όταν τα tickets δεν έχουν ταξινομηθεί (κουμπί «Κατηγορία» μέσα στο ticket).</li>
+    <li><b>Από πού ήρθαν</b>: κανάλι (Web, email, τηλέφωνο, ρεσεψιόν) και τμήμα. <b>Πότε έρχονται</b>: ημέρα × ώρα.</li>
+  </ul>
+  <h3>Κλικ = επιλογή, παντού</h3>
+  <p>Κλικ σε μια ημέρα, έναν πελάτη, ένα θέμα, ένα κανάλι ή ένα κουτάκι ώρας: όλη η οθόνη (νούμερα, γραφήματα, λίστα)
+  δείχνει μόνο αυτά. Οι επιλογές συνδυάζονται (π.χ. «Πελάτης X» + «Θέμα SoftOne») και φεύγουν με το ✕.
+  Η λίστα στο τέλος δείχνει τα tickets της επιλογής — κλικ για άνοιγμα. Το <b>CSV</b> βγάζει ό,τι βλέπεις.</p>
+  <p class="mut">Η «πρώτη απάντηση» μετράει από το άνοιγμα ως την πρώτη απάντηση ανθρώπου μας (διάμεσος).</p>` },
+
 {id: 'calllog', icon: I.phone, title: 'Καταγραφές κλήσεων', html: `
   <p class="lead">Άλλο πράγμα «χτύπησε το τηλέφωνο», άλλο «να τι είπαμε». Εδώ ζει
   <b>ό,τι έγραψε άνθρωπος</b> μετά από μια κλήση: τι ζήτησε ο πελάτης, τι απαντήσαμε,
@@ -2388,7 +2406,7 @@ const VIEW_TO_HELP = {
   myday: 'myday', feed: 'feed', todos: 'todos', attention: 'attention', time: 'list', library: 'library', vault: 'vault', profile: 'profile',
   client360: 'client360', crm: 'crm', crmov: 'crm', contacts: 'crm', comms: 'call', campaigns: 'crm',
   targets: 'crm', reports: 'crm', crmdata: 'crm', offers: 'offers', complaints: 'complaints',
-  inbox: 'inbox', knowledge: 'knowledge', calllog: 'calllog',
+  inbox: 'inbox', tkstats: 'tkstats', knowledge: 'knowledge', calllog: 'calllog',
   projects: 'projects', board: 'board', list: 'list', gantt: 'gantt', templates: 'templates',
   units: 'units', unit: 'units',
   chat: 'chat', remotebook: 'chat', calendar: 'standup', standup: 'standup',
