@@ -97,7 +97,10 @@ class Overrun
     public static function taskSpent($taskId, $now = null)
     {
         $now = $now ?: time();
-        return Db::taskMinutes($taskId) + self::runningMinutes([(int) $taskId], $now);
+        /* + οι υποεργασίες της: η εκτίμηση της γονικής καλύπτει όλη τη δουλειά (12/12/2026) */
+        $subs = array_map('intval', Capsule::table('mod_cpm_tasks')->where('parent_id', (int) $taskId)->pluck('id')->all());
+        $subDone = $subs ? (int) Capsule::table('mod_cpm_timelogs')->whereIn('task_id', $subs)->where('running', 0)->sum('minutes') : 0;
+        return Db::taskMinutes($taskId) + $subDone + self::runningMinutes(array_merge([(int) $taskId], $subs), $now);
     }
 
     /** Καταγεγραμμένος + τρέχων χρόνος όλων των εργασιών ενός έργου. */

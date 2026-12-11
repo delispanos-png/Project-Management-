@@ -4792,7 +4792,7 @@ async function openTask(id, entryId, opts) {
       </div>
     </div>
     <span class="tk-hdr">
-      <span class="tk-hdr-i" title="Καταγεγραμμένος χρόνος${d.live ? ' + χρονόμετρο που τρέχει' : ''}${t.est ? ' / εκτίμηση' : ''}">⏱ <b>${fmtMin(d.total + (d.live || 0))}</b>${d.live ? `<small> (${fmtMin(d.live)} τρέχει)</small>` : ''}${t.est ? `<small>/ ~${fmtMin(t.est)}</small>` : ''}</span>
+      <span class="tk-hdr-i" title="Καταγεγραμμένος χρόνος${d.live ? ' + χρονόμετρο που τρέχει' : ''}${d.subTotal ? ' + υποεργασίες' : ''}${t.est ? ' / εκτίμηση' : ''}">⏱ <b>${fmtMin(d.total + (d.live || 0) + (d.subTotal || 0))}</b>${d.live ? `<small> (${fmtMin(d.live)} τρέχει)</small>` : ''}${d.subTotal ? `<small> (${fmtMin(d.subTotal)} υποεργασίες)</small>` : ''}${t.est ? `<small>/ ~${fmtMin(t.est)}</small>` : ''}</span>
       ${billMins ? `<span class="tk-hdr-i ${t.billOk ? 'ok' : 'warn'}" title="${t.billOk ? 'Εγκρίθηκε από το λογιστήριο' : 'Χρεώσιμος χρόνος — χρειάζεται έγκριση λογιστηρίου πριν κλείσει'}">💶 <b>${fmtMin(billMins)}</b> ${t.billOk ? '✔' : '⏳'}</span>` : ''}
       ${d.timerHere ? `<span class="tk-hdr-i live">▶ <span class="timer-live" id="tLive" style="font-size:12.5px"></span></span><button class="btn btn-sm btn-danger" id="tStop">${I.stop} Stop</button>`
         : d.canClaim ? `<button class="btn btn-sm btn-ok" id="tClaim" title="Επαναλαμβανόμενη ομάδας — ο πρώτος που την αναλαμβάνει την παίρνει">✋ Την αναλαμβάνω</button>`
@@ -4988,10 +4988,10 @@ async function openTask(id, entryId, opts) {
     </div></div>` : ''}
 
     <div class="card tk-side tk-time"><div class="card-h">⏱ Χρόνος
-      <span class="mut" style="font-weight:600">${fmtMin(d.total + (d.live || 0))}${d.live ? ' (' + fmtMin(d.live) + ' τρέχει)' : ''}${t.est ? ' / ~' + fmtMin(t.est) : ''}</span>
+      <span class="mut" style="font-weight:600">${fmtMin(d.total + (d.live || 0) + (d.subTotal || 0))}${d.live ? ' (' + fmtMin(d.live) + ' τρέχει)' : ''}${d.subTotal ? ' (' + fmtMin(d.subTotal) + ' υποεργασίες)' : ''}${t.est ? ' / ~' + fmtMin(t.est) : ''}</span>
       ${d.timelogs.length > 3 ? `<span class="mut" style="margin-left:auto;font-size:11px">${d.timelogs.length} καταχωρήσεις</span>` : ''}</div>
     <div class="card-b">
-      ${t.est ? `<div class="bar" style="margin-bottom:9px"><span class="${(statusOf(t.status) || {}).noOverrun ? 'ok' : (d.total + (d.live || 0)) > t.est ? 'bad' : (d.total + (d.live || 0)) > t.est * .8 ? 'warn' : 'ok'}" style="width:${Math.min(100, Math.round((d.total + (d.live || 0)) / t.est * 100))}%"></span></div>` : ''}
+      ${t.est ? `<div class="bar" style="margin-bottom:9px"><span class="${(statusOf(t.status) || {}).noOverrun ? 'ok' : (d.total + (d.live || 0) + (d.subTotal || 0)) > t.est ? 'bad' : (d.total + (d.live || 0) + (d.subTotal || 0)) > t.est * .8 ? 'warn' : 'ok'}" style="width:${Math.min(100, Math.round((d.total + (d.live || 0) + (d.subTotal || 0)) / t.est * 100))}%"></span></div>` : ''}
       <div class="tk-time-row">
         <input class="inp" id="tMins" type="number" min="1" placeholder="λεπτά">
         ${d.owner ? `<label class="tk-bill" title="Χρεώσιμος χρόνος προς τον πελάτη — χρειάζεται έγκριση λογιστηρίου.&#10;Η επιλογή ΜΕΝΕΙ στην εργασία: ό,τι ορίσεις εδώ ισχύει και την επόμενη φορά."><input type="checkbox" id="tBill" ${billOn ? 'checked' : ''}> ${I.coin} Χρεώσιμο</label>` : ''}

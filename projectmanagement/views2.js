@@ -751,7 +751,8 @@ R.time = async function () {
   <div class="grid g4" style="margin:14px 0 2px">
     <div class="stat info"><b>${fmtMin(d.totals.w)}</b><small>Σύνολο εργασίας${
       anyRun ? ` · <b class="t-run" data-grp="all">${fmtMin(d.totals.r)}</b> σε εξέλιξη` : ''}${
-      d.totals.phone ? ` · <span title="Ομιλία στο τηλεφωνικό κέντρο (3CX) — χωριστά από τον καταγεγραμμένο χρόνο">📞 ${fmtMin(d.totals.phone)} τηλέφωνο</span>` : ''}</small></div>
+      d.totals.phone ? ` · <span title="Ομιλία στο τηλεφωνικό κέντρο (3CX) — χωριστά από τον καταγεγραμμένο χρόνο">📞 ${fmtMin(d.totals.phone)} τηλέφωνο</span>` : ''}${
+      d.totals.auto ? ` · <span title="Χρονόμετρα που έκλεισε το σύστημα επειδή ο χειριστής αποσυνδέθηκε — μετρούν μέχρι την τελευταία ένδειξη ζωής, αλλά δεν τα επιβεβαίωσε άνθρωπος">⏻ ${fmtMin(d.totals.auto)} αυτόματο κλείσιμο</span>` : ''}</small></div>
     <div class="stat warn"><b>${fmtMin(d.totals.b)}</b><small>Χρεώσιμα</small></div>
     <div class="stat"><b>${fmtMin(d.totals.nb)}</b><small>Χωρίς χρέωση</small></div>
     <div class="stat bad"><b>${fmtMin(d.totals.c)}</b><small>Χρεώθηκαν (προαγορά)</small></div>
@@ -785,7 +786,7 @@ R.time = async function () {
       <div class="tw-logs">
         ${t.logs.map(l => `<div class="tw-log"><span class="mut">${tShort(l.at)}</span>
           <span>${esc(l.by)}</span><b>${fmtMin(l.mins)}</b>
-          <span class="mut">${l.billable ? '💶 ' : ''}${esc(l.note || '')}</span></div>`).join('')}
+          <span class="mut">${l.billable ? '💶 ' : ''}${l.auto ? '<span title="Έκλεισε αυτόματα (αποσύνδεση) — ανεπιβεβαίωτος χρόνος">⏻</span> ' : ''}${esc(l.note || '')}</span></div>`).join('')}
         <div style="padding:7px 0 2px"><button class="btn btn-sm btn-o" data-task="${t.task}">Άνοιγμα εργασίας</button></div>
       </div></details>`).join('')
       : '<div class="empty" style="padding:22px">Καμία καταγραφή χρόνου σε αυτή την περίοδο.</div>'}

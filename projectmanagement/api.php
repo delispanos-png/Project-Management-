@@ -5866,10 +5866,12 @@ case 'board':
                 $o = [];
                 foreach (Capsule::table('mod_cpm_project_modules as pm')->join('mod_cpm_templates as t', 't.id', '=', 'pm.template_id')
                              ->where('pm.project_id', $pid)->get(['t.id', 't.name', 't.color']) as $m) {
-                    $q = Capsule::table('mod_cpm_tasks')->where('project_id', $pid)->where('module_id', $m->id);
+                    /* ακυρωμένες εκτός μέτρησης — ίδιο με project_modules / cnp_dept_split */
+                    $q = Capsule::table('mod_cpm_tasks')->where('project_id', $pid)->where('module_id', $m->id)
+                        ->whereNotIn('status_id', Db::statusIds(['cancel']));
                     $o[] = ['id' => (int) $m->id, 'name' => $m->name, 'color' => $m->color,
                         'total' => (int) (clone $q)->count(),
-                        'done' => (int) (clone $q)->whereIn('status_id', $doneB)->count()];
+                        'done' => (int) (clone $q)->whereIn('status_id', Db::statusIds(['done']))->count()];
                 }
                 return $o;
             })()]]);
@@ -6091,6 +6093,8 @@ case 'task':
         'billApprover' => ['me' => cnp_can_approve_billing($adminId, $FULL),
             'name' => cnp_billing_approver() ? Db::adminName(cnp_billing_approver()) : ''],
         'comments' => $comments, 'timelogs' => $logs, 'total' => Db::taskMinutes($t->id),
+        /* χρόνος των υποεργασιών — ΧΩΡΙΣΤΑ, αλλά μετρά στη μπάρα εκτίμησης (όπως Overrun::taskSpent) */
+        'subTotal' => array_sum(array_column($subsOf, 'mins')),
         /* χρονόμετρα που τρέχουν τώρα — ΧΩΡΙΣΤΑ, αλλά μετρούν στη μπάρα εκτίμησης όπως στον έλεγχο υπέρβασης (Overrun::taskSpent) */
         'live' => Overrun::runningMinutes([(int) $t->id], time()),
         /* Ιστορικό από GoodDay (μόνο-ανάγνωση, αρχικός συγγραφέας & ώρα) — όχι ο φάκελος. */
@@ -12325,6 +12329,7 @@ case 'time':
         $tot['w'] += $m;
         $tot[(int) $r->billable ? 'b' : 'nb'] += $m;
         $tot['c'] += (int) $r->charged_minutes;
+        if (!empty($r->auto_closed)) { $tot['auto'] = ($tot['auto'] ?? 0) + $m; }   // έκλεισε το σύστημα — ανεπιβεβαίωτος
         foreach ([['project', cnp_pn($r->project_name)], ['client', $r->clientid ? clientLabel($r->clientid) : '— εσωτερικά —'],
                   ['admin', Db::adminName($r->admin_id)],
                   ['product', $r->product_name ?: '— χωρίς προϊόν —']] as $g) {
@@ -12342,7 +12347,8 @@ case 'time':
             'pname' => cnp_pn($r->project_name), 'pcolor' => $r->project_color ?: '#8595ac',
             'client' => $r->clientid ? clientLabel($r->clientid) : null,
             'by' => Db::adminName($r->admin_id), 'mins' => $m,
-            'billable' => (bool) $r->billable, 'charged' => (int) $r->charged_minutes, 'note' => $r->note];
+            'billable' => (bool) $r->billable, 'charged' => (int) $r->charged_minutes, 'note' => $r->note,
+            'auto' => !empty($r->auto_closed)];
     }
     /* Όσοι μετράνε χρόνο ΑΥΤΗ ΤΗ ΣΤΙΓΜΗ. Δεν μπαίνουν στα καταχωρημένα σύνολα (ούτε στο
        CSV) — είναι ακόμη ανοιχτοί — αλλά φαίνονται χωριστά ώστε να μη χρειάζεται να
@@ -12391,7 +12397,7 @@ case 'time':
         $byTask[$k]['charged'] += $e['charged'];
         $byTask[$k]['who'][$e['by']] = true;
         $byTask[$k]['logs'][] = ['at' => $e['at'], 'by' => $e['by'], 'mins' => $e['mins'],
-            'billable' => $e['billable'], 'note' => $e['note']];
+            'billable' => $e['billable'], 'note' => $e['note'], 'auto' => $e['auto']];
     }
     foreach ($byTask as &$bt) { $bt['who'] = array_keys($bt['who']); }
     unset($bt);
@@ -15641,7 +15647,7 @@ case 'client_tree':
     foreach ($unmapped as $n => $c) { $un[] = ['name' => $n, 'n' => $c]; }
 
     out(['client' => ['id' => (int) $cl->id,
-            'name' => $cl->companyname ?: trim($cl->firstname . ' ' . $cl->lastname)],
+            'name' => clientLabel((int) $cl->id)],
         'products' => $products, 'orphan' => $orphan, 'unmapped' => $un,
         'depts' => $depts->map(function ($d) { return ['id' => (int) $d->id, 'name' => $d->name]; })->all()]);
 

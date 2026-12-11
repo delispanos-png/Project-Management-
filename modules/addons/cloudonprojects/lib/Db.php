@@ -2001,6 +2001,12 @@ class Db
                 $t->integer('covered_minutes')->unsigned()->nullable();  // πόσο χρόνο καλύπτει η προσφορά
             });
         }
+        /* Χρονόμετρο που έκλεισε ΤΟ ΣΥΣΤΗΜΑ (αποσύνδεση) — όχι ο άνθρωπος. Μετρά ως χρόνος,
+           αλλά φαίνεται χωριστά: είναι ανεπιβεβαίωτος (12/12/2026, ήταν 15% του μήνα). */
+        if ($s->hasTable('mod_cpm_timelogs') && !$s->hasColumn('mod_cpm_timelogs', 'auto_closed')) {
+            $s->table('mod_cpm_timelogs', function ($t) { $t->tinyInteger('auto_closed')->default(0); });
+            Capsule::table('mod_cpm_timelogs')->where('note', 'like', '%έκλεισε αυτόματα%')->update(['auto_closed' => 1]);
+        }
         foreach (['cover' => 'str', 'cover_offer_id' => 'int', 'cover_minutes' => 'int'] as $col => $kind) {
             if ($s->hasTable('mod_cpm_timelogs') && !$s->hasColumn('mod_cpm_timelogs', $col)) {
                 $s->table('mod_cpm_timelogs', function ($t) use ($col, $kind) {
@@ -2786,8 +2792,12 @@ class Db
             ->join('mod_cpm_tasks as t', 't.id', '=', 'l.task_id')
             ->leftJoin('mod_cpm_projects as p', 'p.id', '=', 't.project_id')
             ->leftJoin('mod_cpm_products as pr', 'pr.id', '=', 'p.product_id')
+            ->leftJoin('tbltickets as tk', 'tk.id', '=', 't.ticketid')
+            /* Πελάτης του χρόνου = του έργου, αλλιώς του συμβολαίου υποστήριξης (sc_userid),
+               αλλιώς του ticket — ίδιο με τη χρέωση. Πριν: μόνο του έργου (12/12/2026). */
             ->select('l.*', 't.title as task_title', 't.ticketid', 'p.id as project_id',
-                'p.name as project_name', 'p.color as project_color', 'p.clientid',
+                'p.name as project_name', 'p.color as project_color',
+                Capsule::raw('COALESCE(NULLIF(p.clientid, 0), NULLIF(l.sc_userid, 0), NULLIF(tk.userid, 0)) as clientid'),
                 'p.kind as project_kind', 'pr.name as product_name')
             ->where('l.running', 0)
             ->whereBetween('l.created_at', [$from . ' 00:00:00', $to . ' 23:59:59']);
@@ -3658,7 +3668,7 @@ class Db
                όπως ακριβώς κάνει και το stopTimer. */
             Capsule::table('mod_cpm_timelogs')->where('id', $lg->id)->update([
                 'running' => 0, 'created_at' => date('Y-m-d H:i:s', $endTs), 'minutes' => $mins,
-                'billable' => 0,
+                'billable' => 0, 'auto_closed' => 1,
                 'note' => mb_substr(trim(($lg->note ? $lg->note . ' · ' : '')
                     . 'έκλεισε αυτόματα: αποσυνδέθηκε στις ' . date('H:i', $endTs)), 0, 255),
             ]);
