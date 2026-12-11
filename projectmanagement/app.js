@@ -1158,10 +1158,10 @@ async function loadTopStats() {
   const d = await api('topstats').catch(() => null); if (!d) return;
   if (d.presence) { setStatusUI(d.presence); }
   const chips = [
-    {k: 'inbox', ic: I.ticket, n: d.tickets, lbl: 'tickets', col: '#0097e4'},
+    {k: 'inbox', ic: I.ticket, n: d.tickets, lbl: 'tickets', col: '#0097e4', tt: 'Ανοιχτά tickets που κρατάς (ίδιο με Tickets → Δικά μου)'},
     {k: 'inbox', ic: I.alert, n: d.sla, lbl: 'SLA', col: '#e0552b', warn: 1},
-    {k: 'myday', ic: I.checkSquare, n: d.today, lbl: 'σήμερα', col: '#e0a020'},
-    {k: 'myday', ic: I.zap, n: d.ball, lbl: 'εμένα', col: '#7b5cd6'},
+    {k: 'myday', ic: I.checkSquare, n: d.today, lbl: 'ως σήμερα', col: '#e0a020', tt: 'Δικές σου εργασίες εκπρόθεσμες ή με λήξη σήμερα'},
+    {k: 'myday', ic: I.zap, n: d.ball, lbl: 'δικές μου', col: '#7b5cd6', tt: 'Όλες οι ανοιχτές εργασίες σου (μπάλα ή ανάθεση) — ίδιο με Λίστα → Δικές μου'},
   ];
   /* 🆘 Σε ζητούν: εκκλήσεις βοήθειας, ερωτήσεις «τι γίνεται», κλήσεις στη φωνή και
      προσκλήσεις σε σύσκεψη που δεν απάντησες. Ανοίγει το καμπανάκι, όπου απαντιούνται. */
@@ -1169,7 +1169,7 @@ async function loadTopStats() {
   /* Εκκρεμείς εγκρίσεις χρέωσης — το chip βγαίνει μόνο σε όποιον τις δίνει. */
   if (d.billPend) { chips.push({k: 'billq', ic: I.coin, n: d.billPend, lbl: 'εγκρίσεις', col: '#e0a020', warn: 1}); }
   const sil = window._cnpSilent; window._cnpSilent = !!box.children.length;   // ήδη ζωγραφισμένο → morph + μετρητές που κυλούν
-  cnpPut(box, chips.map(c => `<button class="pulse-chip${c.n && c.warn ? ' hot' : ''}${c.n ? '' : ' zero'}" data-pgo="${c.k}" data-key="pc-${c.k}-${c.lbl}" title="${c.lbl}">
+  cnpPut(box, chips.map(c => `<button class="pulse-chip${c.n && c.warn ? ' hot' : ''}${c.n ? '' : ' zero'}" data-pgo="${c.k}" data-key="pc-${c.k}-${c.lbl}" title="${c.tt || c.lbl}">
     <span class="pc-ic" style="color:${c.col}">${c.ic}</span><span class="n">${c.n}</span><span class="pc-l">${c.lbl}</span></button>`).join(''));
   window._cnpSilent = sil;
   cnpTopPulseFit();

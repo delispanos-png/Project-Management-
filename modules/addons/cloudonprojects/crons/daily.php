@@ -31,6 +31,7 @@ use WHMCS\Module\Addon\CloudonProjects\Notify;
 use Illuminate\Database\Capsule\Manager as Capsule;
 
 require_once __DIR__ . '/../lib/Db.php';
+require_once __DIR__ . '/../lib/Defs.php';
 require_once __DIR__ . '/../lib/Notify.php';
 
 $dry = getenv('CPM_DRY') === '1';
@@ -70,8 +71,12 @@ try {
         }
     }
     $byAgent = [];
-    $open = Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])
-        ->where('flag', '>', 0)->get(['id', 'tid', 'title', 'urgency', 'lastreply', 'flag']);
+    /* ΟΡΙΣΜΟΙ (lib/Defs.php): ticket του χειριστή = όσα ΚΡΑΤΑ (μπάλα/ανάθεση εργασίας), όχι το flag. */
+    $holdD = \WHMCS\Module\Addon\CloudonProjects\Defs::tkHolders();
+    $open = Capsule::table('tbltickets')->whereIn('id', array_keys(array_filter($holdD)) ?: [0])
+        ->whereRaw(\WHMCS\Module\Addon\CloudonProjects\Defs::tkOpenSql('tbltickets'))
+        ->get(['id', 'tid', 'title', 'urgency', 'lastreply', 'flag',
+            Capsule::raw(\WHMCS\Module\Addon\CloudonProjects\Defs::tkOursSql('tbltickets') . ' AS ours')]);
     $ids = array_map(function ($r) { return (int) $r->id; }, $open->all());
     $lastAdmin = [];
     if ($ids) {
@@ -81,13 +86,13 @@ try {
     }
     foreach ($open as $t) {
         $u = ['High' => 30, 'Medium' => 15, 'Low' => 5][$t->urgency] ?? 10;
-        $w = !($lastAdmin[(int) $t->id] ?? false) ? min(30, max(0, ($now - strtotime($t->lastreply)) / 3600) * 1.5) : 0;
+        $w = (int) $t->ours ? min(30, max(0, ($now - strtotime($t->lastreply)) / 3600) * 1.5) : 0;
         $sv = 0;
         if (isset($slaBy[(int) $t->id]) && !$slaBy[(int) $t->id]->first_response_at) {
             $left = (strtotime($slaBy[(int) $t->id]->sla_due) - $now) / 3600;
             $sv = $left < 0 ? 40 : ($left < 2 ? 30 : ($left < 8 ? 15 : 5));
         }
-        $byAgent[(int) $t->flag][] = ['t' => $t, 's' => round($u + $w + $sv, 1)];
+        $byAgent[(int) $holdD[(int) $t->id]][] = ['t' => $t, 's' => round($u + $w + $sv, 1)];
     }
     $sentPlan = 0;
     foreach ($byAgent as $aid => $items) {
@@ -149,7 +154,9 @@ try {
             ->pluck('admin_id')->all();
         if (!$members) { continue; }
 
-        $base = Capsule::table('mod_cpm_tasks')->whereIn('assignee', $members)
+        /* κανόνας της μπάλας: μετρά ο ΚΑΤΟΧΟΣ, όχι ο ανάδοχος (όπως Η ομάδα μου / KPI) */
+        $base = Capsule::table('mod_cpm_tasks as k')
+            ->whereRaw(\WHMCS\Module\Addon\CloudonProjects\Defs::holderSql('k') . ' IN (' . implode(',', array_map('intval', $members)) . ')')
             ->whereNotIn('status_id', $doneIds);
         $planned = (int) (clone $base)->where(function ($w) use ($today) {
             $w->where('schedule_date', $today)->orWhere('due_date', $today);

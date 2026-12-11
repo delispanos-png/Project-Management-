@@ -37,10 +37,12 @@ use WHMCS\Module\Addon\CloudonProjects\Catalog;
 use WHMCS\Module\Addon\CloudonProjects\DayPlan;
 use WHMCS\Module\Addon\CloudonProjects\Overrun;
 use WHMCS\Module\Addon\CloudonProjects\Inbox;
+use WHMCS\Module\Addon\CloudonProjects\Defs;
 use WHMCS\Module\Addon\CloudonProjects\Offers\OfferTypes;
 use WHMCS\Module\Addon\SupportContracts\Db as ScDb;
 
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Db.php';
+require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Defs.php';
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/MailTickets.php';
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Aade.php';
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Pbx3cx/Presence.php';
@@ -1332,9 +1334,7 @@ function cnp_is_ticket_manager($adminId)
     μετρά όπως ο Προθάλαμος — αλλιώς ticket με μπάλα σε άνθρωπο αλλά κενή «Ανάθεση» φαινόταν αδέσποτο (19 αντί 13). */
 function cnp_tk_held_sql($alias)
 {
-    return "EXISTS (SELECT 1 FROM mod_cpm_tasks hk JOIN mod_cpm_statuses hs ON hs.id = hk.status_id
-        WHERE hk.ticketid = $alias.id AND hs.phase IN ('wait', 'work', 'after')
-        AND (COALESCE(hk.action_user, 0) > 0 OR COALESCE(hk.assignee, 0) > 0))";   // ball-rule: ok
+    return Defs::tkHeldSql($alias);
 }
 
 function cnp_desk_status($create = false)
@@ -1414,7 +1414,13 @@ function cnp_ticket_visible($adminId, $isFull, $flag, $ticketId = 0)
     if ($ticketId && in_array((int) $ticketId, cnp_tickets_i_opened($adminId), true)) {
         return true;
     }
-    if ((int) $flag === 0) {
+    /* Όποιος ΚΡΑΤΑ την εργασία του ticket το βλέπει (12/12/2026) — αλλιώς ανάθεση από τον Προθάλαμο
+       σε agent ενώ στον πελάτη απαντά υπεύθυνος = ticket που δεν ανοίγει. */
+    $held = $ticketId ? (int) (Defs::tkHolders()[(int) $ticketId] ?? 0) : 0;
+    if ($held && $held === (int) $adminId) {
+        return true;
+    }
+    if ((int) $flag === 0 && !$held) {
         return false;
     }
     return $isFull || (int) $flag === (int) $adminId;
@@ -2356,11 +2362,8 @@ function cnp_day_summary($adminId)
 
     /* Tickets που περιμένουν ΕΜΑΣ: τελευταία απάντηση από τον πελάτη (ή καμία). */
     $tk = 0;
-    foreach (Capsule::table('tbltickets')->where('flag', $adminId)
-        ->whereNotIn('status', ['Closed', 'Cancelled'])->get(['id']) as $t) {
-        $lr = Capsule::table('tblticketreplies')->where('tid', $t->id)->orderBy('id', 'desc')->first(['admin']);
-        if (!$lr || $lr->admin === null || $lr->admin === '') { $tk++; }
-    }
+    $tk = (int) Capsule::table('tbltickets')->whereIn('id', Defs::tkMine($adminId) ?: [0])
+        ->whereRaw(Defs::tkOpenSql('tbltickets'))->whereRaw(Defs::tkOursSql('tbltickets'))->count();
 
     $ev = 0; $firstAt = '';
     $nowS = date('Y-m-d H:i:s');
@@ -5725,7 +5728,7 @@ case 'depts_load':                        // φορτίο ανά department
         $u['projects'] = (int) (clone $open)->whereNotNull('t.project_id')
             ->distinct()->count('t.project_id');
         $u['tickets'] = (int) Capsule::table('tbltickets')->where('did', $u['id'])
-            ->whereNotIn('status', ['Closed', 'Cancelled'])->count();
+            ->whereRaw(Defs::tkOpenSql('tbltickets'))->count();
         $list[] = $u;
     }
     /* Εργασίες χωρίς department — δεν τις χρεώνεται κανείς. */
@@ -6101,8 +6104,9 @@ case 'myday':
     // tickets μου + SLA
     $myTickets = [];
     $slaMap = [];
-    $rows = Capsule::table('tbltickets')->where('flag', $adminId)
-        ->whereNotIn('status', ['Closed', 'Cancelled'])->get(['id', 'tid', 'title', 'status', 'urgency', 'date', 'lastreply']);
+    $rows = Capsule::table('tbltickets')->whereIn('id', Defs::tkMine($adminId) ?: [0])   // ΟΡΙΣΜΟΣ: όσα κρατώ
+        ->whereRaw(Defs::tkOpenSql('tbltickets'))->get(['id', 'tid', 'title', 'status', 'urgency', 'date', 'lastreply',
+            Capsule::raw(Defs::tkOursSql('tbltickets') . ' AS ours')]);
     try {
         if (count($rows) && Capsule::schema()->hasTable('mod_supportcontracts_tickets')) {
             foreach (Capsule::table('mod_supportcontracts_tickets')->whereIn('ticketid', $rows->pluck('id')->all())
@@ -6119,7 +6123,7 @@ case 'myday':
            δική μας εκκρεμότητα επειδή απλώς ήταν παλιό. */
         $lr = Capsule::table('tblticketreplies')->where('tid', $tk->id)->orderBy('id', 'desc')
             ->first(['admin', 'date']);
-        $onUs = (!$lr || $lr->admin === null || $lr->admin === '');
+        $onUs = (bool) (int) $tk->ours;   // ΟΡΙΣΜΟΣ «περιμένει εμάς» = ίδιος με Tickets
         $sinceTs = strtotime((string) (($lr ? $lr->date : null) ?: $tk->date));
         $myTickets[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'status' => $tk->status,
             'urgency' => $tk->urgency, 'slaDue' => $due, 'over' => $due && strtotime($due) < time(),
@@ -6338,7 +6342,7 @@ case 'myday':
             foreach (Capsule::table('mod_supportcontracts_tickets')->whereNotNull('sla_due')
                          ->whereNull('first_response_at')->get(['ticketid', 'sla_due']) as $sl) {
                 $tkS = Capsule::table('tbltickets')->where('id', $sl->ticketid)
-                    ->whereNotIn('status', ['Closed', 'Cancelled'])
+                    ->whereRaw(Defs::tkOpenSql('tbltickets'))
                     ->first(['id', 'tid', 'title', 'name', 'flag', 'date']);
                 if (!$tkS) { continue; }
                 if (!cnp_ticket_visible($adminId, $FULL, (int) $tkS->flag, (int) $sl->ticketid)) { continue; }
@@ -6346,7 +6350,7 @@ case 'myday':
                 $dl[] = ['kind' => 'sla', 'id' => (int) $tkS->id, 'title' => (string) $tkS->title,
                     'sub' => 'SLA · #' . $tkS->tid . ($tkS->name ? ' · ' . $tkS->name : ''), 'color' => '',
                     /* Δικό μου = ανατεθειμένο σε εμένα ή αζήτητο (οπότε το πιάνει όποιος το δει). */
-                    'mine' => ((int) $tkS->flag === $adminId) || !(int) $tkS->flag,
+                    'mine' => (($hS = (int) (Defs::tkHolders()[(int) $tkS->id] ?? 0)) === $adminId) || !$hS,
                     'due' => (string) $sl->sla_due, 'days' => $daysLeft($dueTs),
                     'pct' => $pctFn(strtotime((string) $tkS->date), $dueTs),
                     'hours' => (int) round(($dueTs - time()) / 3600)];
@@ -6367,8 +6371,10 @@ case 'myday':
        του ticket: αλλιώς ένα παλιό ticket που μόλις απαντήσαμε θα έδειχνε
        επείγον. */
     $queue = [];
-    $openTk = Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])
-        ->get(['id', 'tid', 'did', 'userid', 'name', 'title', 'status', 'urgency', 'date', 'lastreply', 'flag']);
+    $openTk = Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))
+        ->get(['id', 'tid', 'did', 'userid', 'name', 'title', 'status', 'urgency', 'date', 'lastreply', 'flag',
+            Capsule::raw(Defs::tkOursSql('tbltickets') . ' AS ours')]);
+    $tkHoldQ = Defs::tkHolders();
     if (count($openTk)) {
         $ids = $openTk->pluck('id')->all();
 
@@ -6398,7 +6404,7 @@ case 'myday':
             $lm = $lastMsg[(int) $tk->id] ?? null;
             // Χωρίς απάντηση ακόμη = το αρχικό μήνυμα του πελάτη περιμένει.
             $waitFrom = $lm ? $lm['at'] : $tk->date;
-            $waitingOnUs = $lm ? !$lm['byUs'] : true;
+            $waitingOnUs = (bool) (int) $tk->ours;   // ΟΡΙΣΜΟΣ: ίδιος με Tickets «Περιμένουν εμάς»
             $waitH = max(0, (int) floor(($now - strtotime((string) $waitFrom)) / 3600));
 
             $sla = $slaMap2[(int) $tk->id] ?? null;
@@ -6415,7 +6421,7 @@ case 'myday':
                 $rank = 3; $why = 'SLA σε ' . max(0, $slaLeftH) . 'ω'; $lvl = 'warn';
             } elseif ($waitingOnUs) {
                 $rank = 4; $why = 'περιμένει απάντηση'; $lvl = 'warn';
-            } elseif (!$tk->flag) {
+            } elseif (empty($tkHoldQ[(int) $tk->id])) {
                 $rank = 5; $why = 'χωρίς ανάθεση'; $lvl = 'tip';
             } elseif ($waitH >= 72) {
                 /* Απαντήσαμε και σιωπή. Δεν είναι δική μας εκκρεμότητα, αλλά
@@ -6430,7 +6436,7 @@ case 'myday':
                 'title' => (string) $tk->title, 'client' => (string) $tk->name,
                 'dept' => $deps[(int) $tk->did] ?? '',
                 'status' => (string) $tk->status, 'urgency' => (string) $tk->urgency,
-                'mine' => ((int) $tk->flag === $adminId), 'assigned' => (int) $tk->flag,
+                'mine' => ((int) ($tkHoldQ[(int) $tk->id] ?? 0) === $adminId), 'assigned' => (int) ($tkHoldQ[(int) $tk->id] ?? 0),
                 'waitH' => $waitH, 'slaLeftH' => $slaLeftH,
                 'rank' => $rank, 'why' => $why, 'lvl' => $lvl,
             ];
@@ -7041,8 +7047,8 @@ case 'perf':                             // 📊 Απόδοση χειριστώ
             ->where('due_date', '!=', '0000-00-00')->where('due_date', '<', $pfTo)->count();
         $ballT = (int) Capsule::table('mod_cpm_tasks')->where('action_user', $aid)
             ->whereNotIn('status_id', $doneIdsP)->count();
-        $tkOpenNow = (int) Capsule::table('tbltickets')->where('flag', $aid)
-            ->whereNotIn('status', ['Closed', 'Cancelled'])->count();
+        $tkOpenNow = (int) Capsule::table('tbltickets')->whereIn('id', Defs::tkMine($aid) ?: [0])
+            ->whereRaw(Defs::tkOpenSql('tbltickets'))->count();
 
         $r = ['id' => $aid, 'name' => $p['name'],
             'replies' => (int) ($repl[$aid] ?? 0),
@@ -7177,8 +7183,8 @@ case 'team_pulse':                       /* 👤 Η μέρα ενός ανθρώ
     /* ── Tickets που περιμένουν αυτόν ── */
     $tkP = [];
     try {
-        foreach (Capsule::table('tbltickets')->where('flag', $whoP)
-            ->whereNotIn('status', ['Closed'])->orderBy('lastreply', 'asc')
+        foreach (Capsule::table('tbltickets')->whereIn('id', Defs::tkMine($whoP) ?: [0])
+            ->whereRaw(Defs::tkOpenSql('tbltickets'))->orderBy('lastreply', 'asc')
             ->limit(5)->get(['id', 'tid', 'title', 'status', 'lastreply']) as $tk) {
             $tkP[] = ['id' => (int) $tk->id, 'tid' => (string) $tk->tid, 'title' => (string) $tk->title,
                 'status' => (string) $tk->status,
@@ -7649,9 +7655,9 @@ case 'kpi':
 
 
     $today = date('Y-m-d 00:00:00');
-    $open = Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])->count();
+    $open = Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))->count();
     $closedToday = Capsule::table('tbltickets')->where('status', 'Closed')->where('lastreply', '>=', $today)->count();
-    $stale = Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])
+    $stale = Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))
         ->where('date', '<', date('Y-m-d H:i:s', strtotime('-7 days')))->count();
     $slaOver = 0;
     try {
@@ -7661,23 +7667,15 @@ case 'kpi':
     } catch (\Throwable $e) {
     }
     $waiting = 0;
-    foreach (Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])->get(['id']) as $tk) {
-        $la = Capsule::table('tblticketreplies')->where('tid', $tk->id)->orderBy('id', 'desc')->value('admin');
-        if ($la === null || $la === '') {
-            $waiting++;
-        }
-    }
+    $waiting = (int) Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))->whereRaw(Defs::tkOursSql('tbltickets'))->count();
     // ανά agent
     $agents = [];
     foreach (Db::admins() as $a) {
         $agents[(int) $a->id] = ['id' => (int) $a->id, 'name' => trim($a->firstname . ' ' . $a->lastname),
             'ini' => initials($a->firstname . ' ' . $a->lastname), 'open' => 0, 'replies' => 0, 'done' => 0, 'mins' => 0];
     }
-    foreach (Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])
-        ->selectRaw('flag, COUNT(*) n')->groupBy('flag')->get() as $r) {
-        if (isset($agents[(int) $r->flag])) {
-            $agents[(int) $r->flag]['open'] = (int) $r->n;
-        }
+    foreach (Defs::tkHolders() as $hK) {   // ΟΡΙΣΜΟΣ: tickets που ΚΡΑΤΑ (όχι το flag)
+        if ($hK && isset($agents[$hK])) { $agents[$hK]['open']++; }
     }
     $nameToId = [];
     foreach ($agents as $id => $a) {
@@ -7715,8 +7713,8 @@ case 'kpi':
         }
     }
     usort($list, function ($x, $y) { return $y['score'] <=> $x['score']; });
-    $unassigned = (int) Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])
-        ->where(function ($w) { $w->where('flag', 0)->orWhereNull('flag'); })->count();
+    $unassigned = (int) Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))
+        ->whereRaw('NOT ' . Defs::tkHeldSql('tbltickets'))->count();   // = Προθάλαμος / Tickets «Χωρίς ανάθεση»
     // workload
     $doneIds = Capsule::table('mod_cpm_statuses')->where('is_done', 1)->pluck('id')->all() ?: [0];
     $wl = [];
@@ -7807,8 +7805,8 @@ case 'activity':
                 Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneIds9), $aid)->count(),
             'ball' => (int) Capsule::table('mod_cpm_tasks')->where('action_user', $aid)
                 ->whereNotIn('status_id', $doneIds9)->count(),
-            'tickets' => (int) Capsule::table('tbltickets')->where('flag', $aid)
-                ->whereNotIn('status', ['Closed', 'Cancelled'])->count(),
+            'tickets' => (int) Capsule::table('tbltickets')->whereIn('id', Defs::tkMine($aid) ?: [0])
+                ->whereRaw(Defs::tkOpenSql('tbltickets'))->count(),
             'minsToday' => (int) Capsule::table('mod_cpm_timelogs')->where('admin_id', $aid)
                 ->where('running', 0)->where('created_at', '>=', $today0)->sum('minutes'),
             'doneToday' => (int) Capsule::table('mod_cpm_tasks')->where('completed_by', $aid)
@@ -13528,7 +13526,7 @@ case 'client360':
             'services' => Capsule::table('tblhosting')->where('userid', $cid)->where('domainstatus', 'Active')->count(),
             'openTasks' => Capsule::table('mod_cpm_tasks as t')->leftJoin('mod_cpm_projects as p', 'p.id', '=', 't.project_id')
                 ->where('p.clientid', $cid)->whereNotIn('t.status_id', $doneIds)->count(),
-            'openTickets' => Capsule::table('tbltickets')->where('userid', $cid)->whereNotIn('status', ['Closed', 'Cancelled'])->count(),
+            'openTickets' => Capsule::table('tbltickets')->where('userid', $cid)->whereRaw(Defs::tkOpenSql('tbltickets'))->count(),
             'scBalance' => $scBal !== null ? (int) $scBal : null,
         ],
         /* Δομημένη πλοήγηση, όχι μόνο μετρητές: από τον πελάτη πρέπει να φτάνεις
@@ -13571,7 +13569,7 @@ case 'client360':
         'openTicketList' => (function () use ($cid) {
             $out = [];
             foreach (Capsule::table('tbltickets')->where('userid', $cid)
-                         ->whereNotIn('status', ['Closed', 'Cancelled'])->orderByDesc('lastreply')->limit(25)
+                         ->whereRaw(Defs::tkOpenSql('tbltickets'))->orderByDesc('lastreply')->limit(25)
                          ->get(['id', 'tid', 'title', 'status', 'did', 'lastreply']) as $t) {
                 $out[] = ['id' => (int) $t->id, 'tid' => $t->tid, 'title' => $t->title, 'status' => $t->status,
                     'dept' => (string) Capsule::table('tblticketdepartments')->where('id', $t->did)->value('name'),
@@ -14574,7 +14572,7 @@ case 'tickets':
     } else {
         $tq->whereNotIn('status', ['Closed', 'Cancelled', 'Resolved'])->orderBy('lastreply', 'desc');
         if ($view === 'mine') {
-            $tq->where('flag', $adminId);
+            $tq->whereIn('id', Defs::tkMine($adminId) ?: [0]);   // «Δικά μου» = όσα ΚΡΑΤΑΣ (μπάλα/ανάθεση εργασίας), όχι το flag
         } elseif ($view === 'unassigned') {
             $tq->whereRaw('NOT ' . cnp_tk_held_sql('tbltickets'));   // = Προθάλαμος: κανείς δεν το κρατά (όχι το flag)
         }
@@ -14587,9 +14585,10 @@ case 'tickets':
         if ($view === 'unassigned') {
             $tq->whereRaw('1 = 0');
         } elseif ($FULL) {
-            $tq->where(function ($w) use ($mineOpened) { $w->where('flag', '>', 0)->orWhereIn('id', $mineOpened); });
+            $tq->where(function ($w) use ($mineOpened) { $w->where('flag', '>', 0)->orWhereRaw(Defs::tkHeldSql('tbltickets'))->orWhereIn('id', $mineOpened); });
         } else {
-            $tq->where(function ($w) use ($adminId, $mineOpened) { $w->where('flag', $adminId)->orWhereIn('id', $mineOpened); });
+            /* + όσα κρατά ο ίδιος (π.χ. ανάθεση από τον Προθάλαμο ενώ απαντά στον πελάτη άλλος) */
+            $tq->where(function ($w) use ($adminId, $mineOpened) { $w->where('flag', $adminId)->orWhereIn('id', Defs::tkMine($adminId) ?: [0])->orWhereIn('id', $mineOpened); });
         }
     }
     if ($q !== '') {
@@ -14633,14 +14632,15 @@ case 'tickets':
     $tabCounts = (function () use ($FULL, $adminId, $TKM) {
         $ours = Db::tkOursSql('t');
         $opened = implode(',', cnp_tickets_i_opened($adminId) ?: [0]);
-        $own = $TKM ? '1' : ('(' . ($FULL ? 'COALESCE(t.flag, 0) > 0' : 't.flag = ' . (int) $adminId) . ' OR t.id IN (' . $opened . '))');
+        $mineIds = implode(',', Defs::tkMine($adminId) ?: [0]);
+        $own = $TKM ? '1' : ('(' . ($FULL ? 'COALESCE(t.flag, 0) > 0 OR ' . Defs::tkHeldSql('t') : 't.flag = ' . (int) $adminId . ' OR t.id IN (' . $mineIds . ')') . ' OR t.id IN (' . $opened . '))');
         $c = Capsule::selectOne("SELECT
                 SUM($own) AS open_,
-                SUM(t.flag = ?) AS mine,
+                SUM(t.id IN ($mineIds)) AS mine,
                 SUM(NOT " . cnp_tk_held_sql('t') . " AND " . ($TKM ? '1' : '0') . ") AS unassigned,
                 SUM(($own) AND $ours) AS waiting,
                 SUM(($own) AND NOT $ours) AS wclient
-            FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled', 'Resolved')", [(int) $adminId]);
+            FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled', 'Resolved')");
         $resolved = (int) Capsule::selectOne("SELECT SUM($own) AS n FROM tbltickets t WHERE t.status = 'Resolved'")->n;
         $closed = Capsule::table('tbltickets')->where('status', 'Closed')
             ->when(!$TKM && !$FULL, function ($w) use ($adminId) { $w->where(function ($x) use ($adminId) { $x->where('flag', $adminId)->orWhereIn('id', cnp_tickets_i_opened($adminId) ?: [0]); }); })
@@ -14900,7 +14900,7 @@ case 'ticket':
                     })((int) $tk->contactid)
                     : null,
                 'openTickets' => (int) Capsule::table('tbltickets')->where('userid', $cl->id)
-                    ->whereNotIn('status', ['Closed'])->count(),
+                    ->whereRaw(Defs::tkOpenSql('tbltickets'))->count(),
                 'unpaid' => (float) Capsule::table('tblinvoices')->where('userid', $cl->id)
                     ->where('status', 'Unpaid')->sum('total'),
             ];
@@ -15214,7 +15214,7 @@ case 'triage':                          // 🎯 Πλάνο ημέρας — πρ
     } catch (\Throwable $e) {
     }
     $rows9 = Capsule::table('tbltickets')
-        ->whereNotIn('status', ['Closed', 'Cancelled'])
+        ->whereRaw(Defs::tkOpenSql('tbltickets'))
         ->get(['id', 'tid', 'title', 'userid', 'name', 'urgency', 'status', 'date', 'lastreply', 'flag']);
     $ids9 = array_map(function ($r) { return (int) $r->id; }, $rows9->all());
     // ποιος μίλησε τελευταίος; (admin κενό = πελάτης)
@@ -15258,7 +15258,7 @@ case 'triage':                          // 🎯 Πλάνο ημέρας — πρ
         $list9[] = ['id' => (int) $t9->id, 'tid' => $t9->tid, 'title' => $t9->title,
             'client' => $t9->userid ? clientLabel($t9->userid) : $t9->name,
             'urgency' => $t9->urgency, 'status' => $t9->status,
-            'flag' => $t9->flag ? (int) $t9->flag : null,
+            'flag' => ($hold9 = (int) (Defs::tkHolders()[(int) $t9->id] ?? 0)) ? $hold9 : null,   // κάτοχος, όχι το flag
             'waiting' => $waiting, 'waitH' => round($wh, 1),
             'slaDue' => $slaDue, 'contractPrio' => $prioBy[(int) $t9->userid] ?? null,
             'ageDays' => round($ageD, 1),
@@ -15407,8 +15407,8 @@ case 'mynext':                          /* Προσωπικό top-3 με αρι�
         }
     } catch (\Throwable $e) {
     }
-    $rows9 = Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])
-        ->where(function ($q9) use ($adminId) { $q9->where('flag', $adminId)->orWhere('flag', 0); })
+    $rows9 = Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))
+        ->where(function ($q9) use ($adminId) { $q9->whereIn('id', Defs::tkMine($adminId) ?: [0])->orWhereRaw('NOT ' . Defs::tkHeldSql('tbltickets')); })
         ->get(['id', 'tid', 'title', 'userid', 'name', 'urgency', 'date', 'lastreply', 'flag']);
     $ids9 = array_map(function ($r) { return (int) $r->id; }, $rows9->all());
     $lastAdmin = [];
@@ -15427,10 +15427,10 @@ case 'mynext':                          /* Προσωπικό top-3 με αρι�
             $left = (strtotime($slaBy[(int) $t9->id]->sla_due) - $now) / 3600;
             $sv = $left < 0 ? 40 : ($left < 2 ? 30 : ($left < 8 ? 15 : 5));
         }
-        $score = $u + $w + $sv + ((int) $t9->flag === $adminId ? 5 : 0);   // δικά μου ελαφρώς μπροστά
+        $score = $u + $w + $sv + (in_array((int) $t9->id, Defs::tkMine($adminId), true) ? 5 : 0);   // δικά μου ελαφρώς μπροστά
         $list9[] = ['id' => (int) $t9->id, 'tid' => $t9->tid, 'title' => $t9->title,
             'client' => $t9->userid ? clientLabel($t9->userid) : $t9->name,
-            'mine' => (int) $t9->flag === $adminId, 'waiting' => $waiting,
+            'mine' => in_array((int) $t9->id, Defs::tkMine($adminId), true), 'waiting' => $waiting,
             'score' => round($score, 1)];
     }
     usort($list9, function ($a, $b) { return $b['score'] <=> $a['score']; });
@@ -16745,7 +16745,7 @@ case 'search':
         $w->where('title', 'like', $like)->orWhere('tid', 'like', $like)->orWhere('name', 'like', $like);
     })->orderBy('lastreply', 'desc')->limit(6);
     if (!$FULL) {
-        $tkq->where('flag', $adminId);
+        $tkq->where(function ($w) use ($adminId) { $w->where('flag', $adminId)->orWhereIn('id', Defs::tkMine($adminId) ?: [0]); });
     }
     foreach ($tkq->get(['id', 'tid', 'title', 'status']) as $t) {
         $tickets[] = ['id' => (int) $t->id, 'tid' => $t->tid, 'title' => html_entity_decode((string) $t->title, ENT_QUOTES, 'UTF-8')   /* το WHMCS τον κρατά ήδη escaped */, 'status' => $t->status];
@@ -19550,7 +19550,7 @@ case 'standup':                         // 🏃 Standup dashboard — απασχ
             ->get(['due_date', 'completed_at']);
         $onT = 0; $late = 0;
         foreach ($cl as $t) { if (substr($t->completed_at, 0, 10) <= $t->due_date) { $onT++; } else { $late++; } }
-        $tkOpen = Capsule::table('tbltickets')->where('flag', $aid)->whereNotIn('status', ['Closed', 'Cancelled'])->count();
+        $tkOpen = Capsule::table('tbltickets')->whereIn('id', Defs::tkMine($aid) ?: [0])->whereRaw(Defs::tkOpenSql('tbltickets'))->count();
         $mins = $minsBy[$aid] ?? 0;
         $activity = $open + $overdue + $dueP + $onT + $late + $tkOpen + $mins;
         // κράτα: ο ίδιος πάντα, μέλη ομάδας (για να φαίνεται και το «τίποτα») ή όποιον έχει δραστηριότητα
@@ -19581,8 +19581,8 @@ case 'standup':                         // 🏃 Standup dashboard — απασχ
         return $ad <=> $bd;
     });
     // tickets εξέλιξη
-    $tkOpenRows = Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled'])
-        ->when(!$FULL, function ($q) use ($adminId) { $q->where('flag', $adminId); })
+    $tkOpenRows = Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'))
+        ->when(!$FULL, function ($q) use ($adminId) { $q->whereIn('id', Defs::tkMine($adminId) ?: [0]); })
         ->orderByDesc('lastreply')->get(['id', 'tid', 'title', 'status']);
     $tkOpen = count($tkOpenRows);
     $drill['ticketsOpen'] = $tkOpenRows->map(function ($t) {
@@ -19718,11 +19718,12 @@ case 'agenda':                          // 🗒 Ανοιχτά projects & ticket
     $depN = [];
     foreach (Capsule::table('tblticketdepartments')->get(['id', 'name']) as $dp) { $depN[(int) $dp->id] = $dp->name; }
     $tickets = [];
-    $tq = Capsule::table('tbltickets')->whereNotIn('status', ['Closed', 'Cancelled']);
-    if (!$FULL) { $tq->where('flag', $adminId); }
+    $tq = Capsule::table('tbltickets')->whereRaw(Defs::tkOpenSql('tbltickets'));
+    if (!$FULL) { $tq->whereIn('id', Defs::tkMine($adminId) ?: [0]); }
+    $tq->addSelect('*', Capsule::raw(Defs::tkOursSql('tbltickets') . ' AS ours_'));
     foreach ($tq->orderByRaw("FIELD(urgency,'High','Medium','Low')")->orderBy('lastreply')->get() as $tk) {
         $lastRep = Capsule::table('tblticketreplies')->where('tid', $tk->id)->orderByDesc('id')->first(['admin', 'date']);
-        $waitUs = !$lastRep ? true : (trim((string) $lastRep->admin) === '');   // πελάτης απάντησε τελευταίος → περιμένει εμάς
+        $waitUs = (bool) (int) $tk->ours_;   // ΟΡΙΣΜΟΣ «περιμένει εμάς» = ίδιος με Tickets
         $cl = Capsule::table('mod_cpm_ticket_class')->where('ticketid', $tk->id)->first(['area_id', 'cause_id', 'note']);
         $cid = $tk->userid ? clientLabel($tk->userid) : ($tk->name ?: 'Guest');
         $tickets[] = ['id' => (int) $tk->id, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
@@ -22077,7 +22078,7 @@ case 'cv_interview_eval':                // AI αξιολόγηση της συ�
 case 'topstats':                         // πάνω μενού: live σφυγμός + κατάσταση διαθεσιμότητας
     $today = date('Y-m-d');
     $doneIds = Capsule::table('mod_cpm_statuses')->where('is_done', 1)->pluck('id')->all() ?: [0];
-    $tkIds = Capsule::table('tbltickets')->where('flag', $adminId)->whereNotIn('status', ['Closed', 'Cancelled'])->pluck('id')->all();
+    $tkIds = Capsule::table('tbltickets')->whereIn('id', Defs::tkMine($adminId) ?: [0])->whereRaw(Defs::tkOpenSql('tbltickets'))->pluck('id')->all();
     $tickets = count($tkIds);
     $sla = 0;
     try {
@@ -22092,7 +22093,8 @@ case 'topstats':                         // πάνω μενού: live σφυγμ
     $todayN = (int) cnp_scope_mine(
         Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneIds), $adminId)
         ->whereNotNull('due_date')->where('due_date', '<=', $today)->count();
-    $ball = (int) Capsule::table('mod_cpm_tasks')->where('action_user', $adminId)->whereNotIn('status_id', $doneIds)->count();
+    /* ΟΡΙΣΜΟΣ «δικές μου» = κανόνας της μπάλας (cnp_scope_mine), όπως Η μέρα μου / Λίστα — όχι σκέτη μπάλα (12/12/2026). */
+    $ball = (int) cnp_scope_mine(Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneIds), $adminId)->count();
     /* Εκκρεμείς εγκρίσεις χρέωσης — μόνο για όποιον τις δίνει. */
     $billPend = 0;
     if (cnp_can_approve_billing($adminId, $FULL)) {
@@ -23133,7 +23135,7 @@ case 'clients':                           // πλήρης λίστα πελατ�
     if ($ids) {
         foreach (Capsule::table('tblhosting')->whereIn('userid', $ids)->whereIn('domainstatus', ['Active', 'Suspended'])
                  ->select('userid', Capsule::raw('count(*) c'))->groupBy('userid')->get() as $r) { $svc[(int) $r->userid] = (int) $r->c; }
-        foreach (Capsule::table('tbltickets')->whereIn('userid', $ids)->whereNotIn('status', ['Closed', 'Cancelled'])
+        foreach (Capsule::table('tbltickets')->whereIn('userid', $ids)->whereRaw(Defs::tkOpenSql('tbltickets'))
                  ->select('userid', Capsule::raw('count(*) c'))->groupBy('userid')->get() as $r) { $tk[(int) $r->userid] = (int) $r->c; }
         foreach (Capsule::table('mod_cpm_projects')->whereIn('clientid', $ids)
                  ->select('clientid', Capsule::raw('count(*) c'))->groupBy('clientid')->get() as $r) { $pj[(int) $r->clientid] = (int) $r->c; }
