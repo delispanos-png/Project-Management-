@@ -3565,7 +3565,14 @@ function cnp_can_create_project($adminId, $isFull)
 function cnp_can_edit_project($adminId, $isFull, $proj)
 {
     if ($isFull) { return true; }
-    return $proj && isset($proj->manager_id) && (int) $proj->manager_id === (int) $adminId;
+    if ($proj && isset($proj->manager_id) && (int) $proj->manager_id === (int) $adminId) { return true; }
+    /* (11/12/2026) Και ο Project Manager (ομάδα PM + Manager): τα έργα τα στήνει συχνά άλλος
+       (π.χ. οι πωλήσεις), αλλά τη λήξη/κατάσταση τα διαχειρίζεται ο PM. Ίδιος κανόνας με εργασίες. */
+    static $pm = null;
+    if ($pm === null) {
+        try { $pm = array_merge(DayPlan::owners(), DayPlan::escalateTo()); } catch (\Throwable $e) { $pm = []; }
+    }
+    return $proj && in_array((int) $adminId, $pm, true);
 }
 /** Ετικέτα έργου· εργασία χωρίς έργο ανήκει μόνο σε department. */
 function cnp_pn($v)
@@ -14306,7 +14313,8 @@ case 'project_delete':
     if (!$p) { fail('project', 404); }
     /* Η διαγραφή είναι βαρύτερη από την αρχειοθέτηση — τουλάχιστον ο ίδιος κανόνας:
        υπεύθυνος του έργου ή Full, πέρα από το δικαίωμα «Διαγραφή». */
-    if (!cnp_can_edit_project($adminId, $FULL, $p)) { fail('Μόνο ο υπεύθυνος του έργου ή διαχειριστής', 403); }
+    /* (11/12/2026) Ο PM επεξεργάζεται κάθε έργο — αλλά ΔΕΝ το σβήνει: μόνο ο υπεύθυνος του έργου ή Full. */
+    if (!$FULL && (int) ($p->manager_id ?? 0) !== (int) $adminId) { fail('Μόνο ο υπεύθυνος του έργου ή διαχειριστής', 403); }
     $tIds = Capsule::table('mod_cpm_tasks')->where('project_id', $p->id)->pluck('id')->all();
     /* Χωρίς ρητή επιβεβαίωση δεν σβήνουμε έργο που έχει εργασίες — η διαγραφή
        παίρνει μαζί χρόνο, σχόλια, checklists και ιστορικό. */
