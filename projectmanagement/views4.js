@@ -1544,7 +1544,7 @@ const LV_QUICK = [
   {k: 'hi', label: '⚡ Υψηλή προτεραιότητα', rule: {f: 'prio', op: 'in', val: LV_PRIO_HI}},
   {k: 'od', label: '⏰ Εκπρόθεσμες', rule: {f: 'due', op: 'overdue', val: null}},
   {k: 'up', label: '📅 Επόμενες 7 ημέρες', rule: {f: 'due', op: 'week', val: null}},
-  {k: 'un', label: '👤 Χωρίς ανάθεση', rule: {f: 'assignee', op: 'in', val: ['Χωρίς ανάθεση']}},
+  {k: 'un', label: '👤 Χωρίς ανάθεση', rule: {f: 'holder', op: 'in', val: ['Χωρίς χειριστή']}},   // ΟΡΙΣΜΟΣ: ούτε ανάθεση ούτε μπάλα
   {k: 'mb', label: '🎯 Η μπάλα σε μένα', rule: {f: 'ball', op: 'in', val: [LV_ME]}},
 ];
 const LV_OPS = {

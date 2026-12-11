@@ -2876,6 +2876,12 @@ function cnp_kb_suggest($text, $limit = 3, $floor = 0.30)
     return $out;
 }
 
+/** Κλειστές καταστάσεις (done + cancel), μία φορά ανά αίτημα. */
+function cnp_closed_ids()
+{
+    static $c = null;
+    return $c ?? ($c = array_map('intval', Db::closedStatusIds()));
+}
 function taskDto($t, $minsMap = null, $checkMap = null, $attMap = null, $tkNoMap = null)
 {
     return [
@@ -2909,7 +2915,8 @@ function taskDto($t, $minsMap = null, $checkMap = null, $attMap = null, $tkNoMap
         'billDefault' => isset($t->bill_default) && $t->bill_default !== null ? (int) $t->bill_default : null,
         'billOkBy' => isset($t->billing_ok_by) && $t->billing_ok_by ? (int) $t->billing_ok_by : null,
         'billOkAt' => $t->billing_ok_at ?? null,
-        'done' => (bool) $t->completed_at,
+        /* ΟΡΙΣΜΟΣ «κλειστή» = φάση done/cancel της κατάστασης (όπως ο server παντού), όχι το completed_at (12/12/2026) */
+        'done' => in_array((int) $t->status_id, cnp_closed_ids(), true) || (bool) $t->completed_at,
         'doneAt' => $t->completed_at,
         'doneNote' => $t->completed_note ?? null,
         'doneBy' => isset($t->completed_by) && $t->completed_by ? (int) $t->completed_by : null,
@@ -3624,7 +3631,9 @@ function cnp_depts()
 function cnp_dept_split($taskQuery, array $doneIds)
 {
     $rows = [];
+    $cancelD = array_map('intval', Db::statusIds(['cancel']));
     foreach ((clone $taskQuery)->get(['dept_id', 'status_id', 'due_date', 'completed_at']) as $t) {
+        if (in_array((int) $t->status_id, $cancelD, true)) { continue; }   // ΟΡΙΣΜΟΣ: ακυρωμένη = ούτε στο σύνολο ούτε στις ολοκληρωμένες
         $k = $t->dept_id ? (int) $t->dept_id : 0;
         if (!isset($rows[$k])) {
             $rows[$k] = ['dept' => $k ?: null, 'total' => 0, 'done' => 0, 'late' => 0];
@@ -5687,6 +5696,7 @@ case 'project_modules':                   // τα modules ενός έργου, �
                  ->where('pm.project_id', $pid9)->orderBy('pm.id')->get(['t.id', 't.name', 't.color', 't.product_id', 'pm.added_at']) as $m) {
         $tasks = [];
         foreach (Capsule::table('mod_cpm_tasks')->where('project_id', $pid9)->where('module_id', $m->id)
+                     ->whereNotIn('status_id', Db::statusIds(['cancel']) ?: [0])   // ακυρωμένες εκτός προόδου
                      ->orderBy('start_date')->orderBy('id')->get() as $t) {
             $ck = Capsule::table('mod_cpm_checklist')->where('task_id', $t->id);
             $tasks[] = ['id' => (int) $t->id, 'title' => $t->title,
@@ -7368,13 +7378,13 @@ case 'myteam':                           // Η ομάδα μου — η οθόν
             'now' => $runM[$aid] ?? null];
     }
     foreach (cnp_scope_team(Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneM), $memM)
-        ->get(['assignee', 'estimate_minutes', 'schedule_date', 'due_date']) as $r) {
-        $k = (int) $r->assignee;
+        ->get(['assignee', 'action_user', 'estimate_minutes', 'schedule_date', 'due_date']) as $r) {
+        $k = (int) ($r->action_user ?: $r->assignee);   // ball-rule: ok — ΟΡΙΣΜΟΣ: μετρά ο κάτοχος (όπως Η μέρα μου / KPI)
         if (!isset($loadM[$k])) { continue; }
         $loadM[$k]['open']++;
         $loadM[$k]['est'] += (int) $r->estimate_minutes;
         if ($r->due_date && $r->due_date < $todayM) { $loadM[$k]['late']++; }
-        if ($r->schedule_date && $r->schedule_date <= $todayM) { $loadM[$k]['today']++; }
+        if ($r->due_date && $r->due_date === $todayM) { $loadM[$k]['today']++; }   // ΟΡΙΣΜΟΣ «σήμερα» = λήξη σήμερα
         if (!$r->schedule_date && !$r->due_date) { $loadM[$k]['noDate']++; }
     }
     /* Χρόνος 7 ημερών — δείχνει ποιος όντως δουλεύει, όχι ποιος έχει πολλά ανοιχτά. */
@@ -7718,15 +7728,16 @@ case 'kpi':
     // workload
     $doneIds = Capsule::table('mod_cpm_statuses')->where('is_done', 1)->pluck('id')->all() ?: [0];
     $wl = [];
-    foreach (Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneIds)->whereNotNull('assignee')
-        ->get(['assignee', 'estimate_minutes', 'schedule_date', 'due_date']) as $r) {
-        $k = (int) $r->assignee;
+    foreach (Capsule::table('mod_cpm_tasks')->whereNotIn('status_id', $doneIds)
+        ->whereRaw(Defs::holderSql('mod_cpm_tasks') . ' > 0')
+        ->get(['assignee', 'action_user', 'estimate_minutes', 'schedule_date', 'due_date']) as $r) {
+        $k = (int) ($r->action_user ?: $r->assignee);   // ball-rule: ok — ΟΡΙΣΜΟΣ: κάτοχος, όχι ανάδοχος
         if (!isset($wl[$k])) {
             $wl[$k] = ['id' => $k, 'name' => Db::adminName($k), 'open' => 0, 'est' => 0, 'today' => 0, 'over' => 0];
         }
         $wl[$k]['open']++;
         $wl[$k]['est'] += (int) $r->estimate_minutes;
-        if ($r->schedule_date && $r->schedule_date <= date('Y-m-d')) {
+        if ($r->due_date && $r->due_date === date('Y-m-d')) {   // ΟΡΙΣΜΟΣ «σήμερα» = λήξη σήμερα
             $wl[$k]['today']++;
         }
         if ($r->due_date && $r->due_date < date('Y-m-d')) {
@@ -17644,7 +17655,8 @@ case 'scheduler':                        // Πρόγραμμα ανά άνθρω
             'startT' => $t->start_time ? substr($t->start_time, 0, 5) : null,
             'endT' => $t->due_time ? substr($t->due_time, 0, 5) : null,
             'deadline' => $t->schedule_date,
-            'late' => $t->schedule_date && $t->schedule_date < date('Y-m-d'),
+            /* ΟΡΙΣΜΟΣ «εκπρόθεσμη» = πέρασε η ΛΗΞΗ (due_date), όπως παντού — όχι το Deadline (12/12/2026) */
+            'late' => $t->due_date && strpos((string) $t->due_date, '0000') !== 0 && $t->due_date < date('Y-m-d'),
             'prio' => (int) $t->priority, 'est' => (int) $t->estimate_minutes,
             'project' => $t->pname ? cnp_pn($t->pname) : '', 'color' => $t->pcolor ?: '#0090dd',
             'status' => $t->sname ?: ''];
@@ -22541,7 +22553,7 @@ case 'supervised':                      // 👁 Επιβλέπω: οι εργα�
         ->select('t.*', 'p.name as pname', 'p.color as pcolor', 'p.clientid as pclient')
         ->where('t.created_by', $adminId);
     if ($which === 'open') { $qSv->whereNotIn('t.status_id', $doneSv); }
-    elseif ($which === 'done') { $qSv->whereIn('t.status_id', $doneSv); }
+    elseif ($which === 'done') { $qSv->whereIn('t.status_id', Db::statusIds(['done']) ?: [0]); }   // ακυρωμένες ≠ ολοκληρωμένες
     $rowsSv = $qSv->orderByDesc('t.updated_at')->limit(500)->get();
     $idsSv = array_map(function ($t) { return (int) $t->id; }, $rowsSv->all());
     $lastSv = [];
@@ -22557,7 +22569,7 @@ case 'supervised':                      // 👁 Επιβλέπω: οι εργα�
     }
     out(['tasks' => $outSv, 'which' => $which,
         'counts' => ['open' => (int) Capsule::table('mod_cpm_tasks')->where('created_by', $adminId)->whereNotIn('status_id', $doneSv)->count(),
-                     'done' => (int) Capsule::table('mod_cpm_tasks')->where('created_by', $adminId)->whereIn('status_id', $doneSv)->count()]]);
+                     'done' => (int) Capsule::table('mod_cpm_tasks')->where('created_by', $adminId)->whereIn('status_id', Db::statusIds(['done']) ?: [0])->count()]]);
 
 case 'myday_done':
     /* «ΤΙ ΧΕΙΡΙΣΤΗΚΑ ΣΗΜΕΡΑ» (07/12/2026) — μπλοκ της Μέρας μου. ΜΟΝΟ τα δικά μου: όλα τα
