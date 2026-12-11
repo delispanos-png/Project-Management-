@@ -54,7 +54,7 @@ class TicketIdle
     {
         $closeDay = self::cfg('ticket_autoclose_days', self::CLOSE_DAY);
         $warnDay = max(1, $closeDay - 1);
-        $out = ['warned' => [], 'closed' => [], 'skipped' => 0];
+        $out = ['warned' => [], 'closed' => [], 'skipped' => 0, 'fixed' => []];
 
         foreach (Capsule::table('tbltickets')->whereNotIn('status', self::SKIP_STATUS)
                      ->get(['id', 'tid', 'did', 'userid', 'name', 'email', 'title', 'message', 'date', 'lastreply', 'status']) as $t) {
@@ -66,7 +66,15 @@ class TicketIdle
                Customer-Reply και η εργασία ξανανοίγει (hooks.php). */
             if ($t->status === 'Resolved') {
                 /* Ανοιχτή εργασία = δεν έχει ολοκληρωθεί στην πράξη (π.χ. «Resolved» από το WHMCS με το χέρι) — δεν κλείνει. */
-                if (Capsule::table('mod_cpm_tasks')->where('ticketid', $t->id)->whereNull('completed_at')->exists()) {
+                $openTk = Capsule::table('mod_cpm_tasks')->where('ticketid', $t->id)->whereNull('completed_at')->value('id');
+                if ($openTk) {
+                    /* (11/12/2026) Και ΔΙΟΡΘΩΝΕΤΑΙ: η κατάσταση του ticket ακολουθεί την εργασία — αλλιώς
+                       κάθεται λάθος στα «Ολοκληρωμένα» (π.χ. «Resolved» από παλιά ανοιχτή σελίδα ή το WHMCS). */
+                    if (!$dry) {
+                        try {
+                            if (Db::syncTicketFromTask((int) $openTk)) { $out['fixed'][] = $t->tid; }
+                        } catch (\Throwable $e) { }
+                    }
                     $out['skipped']++;
                     continue;
                 }

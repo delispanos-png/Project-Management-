@@ -4433,6 +4433,41 @@ function cnp_deadline_movers($t)
     return implode(' ή ', $n);
 }
 
+/* Αλλαγή έργου ΜΙΑΣ εργασίας — κοινό για task_project και task_project_bulk (11/12/2026).
+   Ρίχνει RuntimeException(μήνυμα, http code) αντί για fail(), ώστε η μαζική να συνεχίζει. */
+function cnp_task_set_project($adminId, $tpT, $tpNew, $deptIn = 0)
+{
+    $tpNew = (int) $tpNew;
+    $tpOld = (int) ($tpT->project_id ?: 0);
+    $nmOf = function ($id) {
+        return $id ? (string) (Capsule::table('mod_cpm_projects')->where('id', $id)->value('name') ?: ('#' . $id)) : 'Χωρίς έργο';
+    };
+    if ($tpNew === $tpOld) { return ['same' => true, 'project' => $tpNew, 'name' => $nmOf($tpNew)]; }
+    $tpUpd = [];
+    if ($tpNew) {
+        if (!Db::canSeeProject($adminId, $tpNew)) { throw new \RuntimeException('Δεν έχεις πρόσβαση σε αυτό το έργο', 403); }
+        $tpP = Capsule::table('mod_cpm_projects')->where('id', $tpNew)->first(['id', 'name', 'clientid', 'deptid', 'product_id', 'kind']);
+        if (!$tpP) { throw new \RuntimeException('Το έργο δεν βρέθηκε', 404); }
+        $tpUpd['project_id'] = $tpNew;
+        /* Το department και το προϊόν ακολουθούν το έργο ΜΟΝΟ αν η εργασία δεν έχει δικά της:
+           μια εργασία που στάλθηκε ρητά σε τμήμα δεν πρέπει να αλλάξει χέρια από μια μετακίνηση. */
+        if (empty($tpT->dept_id) && !empty($tpP->deptid)) { $tpUpd['dept_id'] = (int) $tpP->deptid; }
+        if (empty($tpT->product_id) && !empty($tpP->product_id)) { $tpUpd['product_id'] = (int) $tpP->product_id; }
+        /* Εσωτερικό έργο → εσωτερική εργασία, και το αντίστροφο. Το flag ακολουθεί την πραγματικότητα. */
+        $tpUpd['internal'] = ((string) ($tpP->kind ?? '') === 'internal' || empty($tpP->clientid)) ? 1 : 0;
+    } else {
+        /* Βγαίνει από έργο: πρέπει να μείνει σε department, αλλιώς δεν κρέμεται πουθενά. */
+        $tpDept = (int) $deptIn ?: (int) ($tpT->dept_id ?: 0);
+        if (!$tpDept) { throw new \RuntimeException('Χωρίς έργο, η εργασία πρέπει να ανήκει σε department — διάλεξε ένα', 400); }
+        $tpUpd['project_id'] = null;
+        $tpUpd['dept_id'] = $tpDept;
+    }
+    $tpUpd['updated_at'] = date('Y-m-d H:i:s');
+    Capsule::table('mod_cpm_tasks')->where('id', (int) $tpT->id)->update($tpUpd);
+    Db::logActivity((int) $tpT->id, $adminId, 'move', 'Άλλαξε έργο: ' . $nmOf($tpOld) . ' → ' . $nmOf($tpNew));
+    return ['project' => $tpNew, 'name' => $nmOf($tpNew)];
+}
+
 /* ΠΟΙΟΣ ΜΕΤΑΚΙΝΕΙ ΗΜΕΡΟΜΗΝΙΕΣ (λήξη & deadline) ΜΙΑΣ ΕΡΓΑΣΙΑΣ (11/12/2026).
    Ανάδοχος, επιβλέπων, Full admin — και ΤΩΡΑ ο Project Manager: η ομάδα που παίρνει τις κάρτες
    (DayPlan::owners), η ομάδα κλιμάκωσης (Manager) και ο υπεύθυνος του έργου. Αλλιώς μια εργασία
@@ -5047,7 +5082,7 @@ function cnp_action_cap($action)
         $add('projects.portfolio.delete', ['project_delete']);
         $add('projects.board', ['board', 'list', 'gantt', 'ptodos', 'scheduler',
             'views_list', 'view_save', 'view_del', 'view_default', 'view_pin', 'view_ui']);   // views της Λίστας: ιδιοκτησία ελέγχεται μέσα στις ενέργειες
-        $add('projects.board.edit', ['task_project', 'gantt_move',
+        $add('projects.board.edit', ['task_project', 'task_project_bulk', 'gantt_move',
             'ptodo_add', 'ptodo_del', 'ptodo_toggle']);
         $add('projects.modules', ['templates']);
         $add('projects.modules.edit', ['template_save', 'template_step_save', 'template_step_move',
@@ -7981,37 +8016,47 @@ case 'task_project':                     /* 📁 Αλλαγή έργου μια�
         fail('Χρειάζεται δικαίωμα «Board: επεξεργασία» — ή να είναι δική σου εργασία', 403);
     }
     cnp_task_lock_guard($tpT);
-    $tpNew = (int) ($in['project'] ?? 0);
-    $tpOld = (int) ($tpT->project_id ?: 0);
-    if ($tpNew === $tpOld) { out(['ok' => true, 'same' => true]); }
+    try {
+        $tpRes = cnp_task_set_project($adminId, $tpT, (int) ($in['project'] ?? 0), (int) ($in['dept'] ?? 0));
+    } catch (\RuntimeException $e) { fail($e->getMessage(), $e->getCode() ?: 400); }
+    out(['ok' => true] + $tpRes);
 
-    $tpUpd = [];
-    if ($tpNew) {
-        if (!Db::canSeeProject($adminId, $tpNew)) { fail('Δεν έχεις πρόσβαση σε αυτό το έργο', 403); }
-        $tpP = Capsule::table('mod_cpm_projects')->where('id', $tpNew)->first(['id', 'name', 'clientid', 'deptid', 'product_id', 'kind']);
-        if (!$tpP) { fail('Το έργο δεν βρέθηκε', 404); }
-        $tpUpd['project_id'] = $tpNew;
-        /* Το department και το προϊόν ακολουθούν το έργο ΜΟΝΟ αν η εργασία δεν έχει δικά της:
-           μια εργασία που στάλθηκε ρητά σε τμήμα δεν πρέπει να αλλάξει χέρια από μια μετακίνηση. */
-        if (empty($tpT->dept_id) && !empty($tpP->deptid)) { $tpUpd['dept_id'] = (int) $tpP->deptid; }
-        if (empty($tpT->product_id) && !empty($tpP->product_id)) { $tpUpd['product_id'] = (int) $tpP->product_id; }
-        /* Εσωτερικό έργο → εσωτερική εργασία, και το αντίστροφο. Το flag ακολουθεί την πραγματικότητα. */
-        $tpUpd['internal'] = ((string) ($tpP->kind ?? '') === 'internal' || empty($tpP->clientid)) ? 1 : 0;
-    } else {
-        /* Βγαίνει από έργο: πρέπει να μείνει σε department, αλλιώς δεν κρέμεται πουθενά. */
-        $tpDept = (int) ($in['dept'] ?? 0) ?: (int) ($tpT->dept_id ?: 0);
-        if (!$tpDept) { fail('Χωρίς έργο, η εργασία πρέπει να ανήκει σε department — διάλεξε ένα'); }
-        $tpUpd['project_id'] = null;
-        $tpUpd['dept_id'] = $tpDept;
+case 'task_project_bulk':                /* 📁 ΜΑΖΙΚΗ μεταφορά εργασιών σε έργο (11/12/2026).
+      Π.χ. 4-5 εργασίες για την παραγγελιοληψία → νέο έργο «Παραγγελιοληψία» και όλες μέσα.
+      Ίδιοι έλεγχοι ανά εργασία με το task_project· όσες δεν επιτρέπονται ΠΑΡΑΛΕΙΠΟΝΤΑΙ με λόγο,
+      δεν σταματά όλη η μεταφορά. subs=1 → παίρνει μαζί και τις υποεργασίες (ως 3 επίπεδα). */
+    $tbIds = array_values(array_unique(array_filter(array_map('intval', (array) ($in['tasks'] ?? [])))));
+    if (!$tbIds) { fail('Διάλεξε εργασίες'); }
+    if (count($tbIds) > 300) { fail('Έως 300 εργασίες τη φορά'); }
+    if (!empty($in['subs'])) {
+        $tbLvl = $tbIds;
+        for ($i = 0; $i < Db::SUB_LEVELS && $tbLvl; $i++) {
+            $tbLvl = array_map('intval', Capsule::table('mod_cpm_tasks')->whereIn('parent_id', $tbLvl)->pluck('id')->all());
+            $tbLvl = array_values(array_diff($tbLvl, $tbIds));
+            $tbIds = array_merge($tbIds, $tbLvl);
+        }
     }
-    $tpUpd['updated_at'] = date('Y-m-d H:i:s');
-    Capsule::table('mod_cpm_tasks')->where('id', (int) $tpT->id)->update($tpUpd);
-
-    $nmOf = function ($id) {
-        return $id ? (string) (Capsule::table('mod_cpm_projects')->where('id', $id)->value('name') ?: ('#' . $id)) : 'Χωρίς έργο';
-    };
-    Db::logActivity((int) $tpT->id, $adminId, 'move', 'Άλλαξε έργο: ' . $nmOf($tpOld) . ' → ' . $nmOf($tpNew));
-    out(['ok' => true, 'project' => $tpNew, 'name' => $nmOf($tpNew)]);
+    $tbNew = (int) ($in['project'] ?? 0);
+    $tbMoved = []; $tbSame = 0; $tbSkip = []; $tbName = '';
+    foreach ($tbIds as $tbId) {
+        $tbT = Db::task($tbId);
+        if (!$tbT || !Db::canSeeTask($adminId, $tbT)) { $tbSkip[] = ['id' => $tbId, 'why' => 'δεν τη βλέπεις']; continue; }
+        if (!cnp_task_write_ok($adminId, $FULL, $tbT)) { $tbSkip[] = ['id' => $tbId, 'why' => 'χωρίς δικαίωμα επεξεργασίας']; continue; }
+        if (cnp_task_locked($tbT)) { $tbSkip[] = ['id' => $tbId, 'why' => 'ολοκληρωμένη (κλειδωμένη)']; continue; }
+        try {
+            $tbR = cnp_task_set_project($adminId, $tbT, $tbNew, (int) ($in['dept'] ?? 0));
+            $tbName = $tbR['name'];
+            if (!empty($tbR['same'])) { $tbSame++; } else { $tbMoved[] = $tbId; }
+        } catch (\RuntimeException $e) {
+            $tbSkip[] = ['id' => $tbId, 'why' => $e->getMessage()];
+            if ($e->getCode() === 403 && $tbNew && strpos($e->getMessage(), 'πρόσβαση') !== false) { break; }   // το έργο δεν είναι προσβάσιμο — ίδιο για όλες
+        }
+    }
+    if ($tbMoved) {
+        logActivity('CPM: μαζική μεταφορά ' . count($tbMoved) . ' εργασιών σε «' . $tbName . '» από admin ' . $adminId);
+    }
+    out(['ok' => true, 'moved' => $tbMoved, 'same' => $tbSame, 'skipped' => $tbSkip, 'project' => $tbNew,
+        'name' => $tbName ?: ($tbNew ? (string) Capsule::table('mod_cpm_projects')->where('id', $tbNew)->value('name') : 'Χωρίς έργο')]);
 
 case 'move_task':
     out(cnp_move_task_run($in, $adminId, $FULL));
@@ -16368,6 +16413,13 @@ case 'ticket_update':
     }
     $upd = ['ticketid' => $tid];
     if (array_key_exists('status', $in) && $in['status'] !== '') {
+        /* ΜΙΑ ΚΑΤΑΣΤΑΣΗ (11/12/2026): ticket με εργασία ακολουθεί την εργασία (Db::syncTicketFromTask).
+           Χειροκίνητα επιτρέπεται μόνο το ΚΛΕΙΣΙΜΟ (κλείνει και την εργασία). Πριν, μια σελίδα ανοιχτή από
+           παλιά έδειχνε ακόμη το dropdown και έβαζε «Resolved» σε tickets με εργασία σε «Ανατέθηκε». */
+        if ((string) $in['status'] !== 'Closed' && Capsule::table('mod_cpm_tasks')->where('ticketid', $tid)->exists()) {
+            fail('Η κατάσταση αυτού του ticket ακολουθεί την εργασία του — άλλαξε την κατάσταση της εργασίας '
+               . '(π.χ. «Ολοκληρώθηκε»). Αν βλέπεις λίστα κατάστασης εδώ, ανανέωσε τη σελίδα (F5).', 409);
+        }
         $upd['status'] = $in['status'];
     }
     if (array_key_exists('flag', $in) && !cnp_is_ticket_manager($adminId)) {
