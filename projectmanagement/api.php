@@ -4422,7 +4422,31 @@ function cnp_deadline_movers($t)
     $n = [];
     if ((int) $t->assignee) { $n[] = 'ο ανάδοχος (' . Db::adminName((int) $t->assignee) . ')'; }
     if ((int) $t->created_by) { $n[] = 'ο επιβλέπων (' . Db::adminName((int) $t->created_by) . ')'; }
-    return $n ? implode(' ή ', $n) : 'ο διαχειριστής';
+    $n[] = 'ο Project Manager';
+    return implode(' ή ', $n);
+}
+
+/* ΠΟΙΟΣ ΜΕΤΑΚΙΝΕΙ ΗΜΕΡΟΜΗΝΙΕΣ (λήξη & deadline) ΜΙΑΣ ΕΡΓΑΣΙΑΣ (11/12/2026).
+   Ανάδοχος, επιβλέπων, Full admin — και ΤΩΡΑ ο Project Manager: η ομάδα που παίρνει τις κάρτες
+   (DayPlan::owners), η ομάδα κλιμάκωσης (Manager) και ο υπεύθυνος του έργου. Αλλιώς μια εργασία
+   που έφτιαξε άλλος και γύρισε στον PM για ανάθεση κολλούσε: δεν μπορούσε να διορθώσει την
+   ημερομηνία πριν τη δώσει. Ένας κριτής για καρτέλα, save_task και Gantt. */
+function cnp_task_date_boss($adminId, $FULL, $t)
+{
+    if ($FULL) { return true; }
+    $adminId = (int) $adminId;
+    if (!$adminId) { return false; }
+    if ((int) $t->assignee === $adminId || (int) $t->created_by === $adminId) { return true; }
+    static $pm = null;
+    if ($pm === null) {
+        try { $pm = array_merge(DayPlan::owners(), DayPlan::escalateTo()); } catch (\Throwable $e) { $pm = []; }
+    }
+    if (in_array($adminId, $pm, true)) { return true; }
+    if ((int) $t->project_id) {
+        $mgr = (int) Capsule::table('mod_cpm_projects')->where('id', (int) $t->project_id)->value('manager_id');
+        if ($mgr && $mgr === $adminId) { return true; }
+    }
+    return false;
 }
 
 /* ΕΠΙΚΥΡΩΣΗ ΗΜΕΡΟΜΗΝΙΩΝ — ΜΟΝΟ ΟΣΩΝ ΑΛΛΑΖΟΥΝ (05/11/2026). Ίδιος κανόνας για καρτέλα, Gantt και
@@ -5889,9 +5913,9 @@ case 'task':
         /* Μήνυμα + μπάλα από τον συνθέτη: και όποιος ρωτήθηκε εδώ (cnp_task_ball_ok). */
         'canBall' => cnp_task_ball_ok($adminId, $FULL, $t),
         /* Ίδιος κανόνας με το save_task: η οθόνη δεν τον ξαναγράφει μόνη της. */
-        'canDue' => $FULL || (int) ($t->action_user ?: $t->assignee) === 0 || (int) ($t->action_user ?: $t->assignee) === $adminId
-            || (int) $t->assignee === $adminId || (int) $t->created_by === $adminId,
-        'canDeadline' => $FULL || (int) $t->assignee === $adminId || (int) $t->created_by === $adminId,
+        'canDue' => (int) ($t->action_user ?: $t->assignee) === 0 || (int) ($t->action_user ?: $t->assignee) === $adminId
+            || cnp_task_date_boss($adminId, $FULL, $t),
+        'canDeadline' => cnp_task_date_boss($adminId, $FULL, $t),
         'parentTask' => $parentOf, 'subs' => $subsOf, 'depth' => $depthT, 'subLevels' => Db::SUB_LEVELS,
         'todo' => Todo::lists((int) $t->id),
         'canTick' => cnp_task_timer_ok($adminId, $FULL, $t),
@@ -9865,7 +9889,7 @@ case 'save_task':
     $holderT = (int) ($t->action_user ?: $t->assignee);
     $isAssigneeT = (int) $t->assignee && (int) $t->assignee === $adminId;
     $isSupT = (int) $t->created_by && (int) $t->created_by === $adminId;
-    $dateBossT = $FULL || $isAssigneeT || $isSupT;
+    $dateBossT = $FULL || $isAssigneeT || $isSupT || cnp_task_date_boss($adminId, $FULL, $t);   // + Project Manager
     $whoMoves = function () use ($t) { return cnp_deadline_movers($t); };
     if ($holderT && $holderT !== $adminId && !$dateBossT) {
         $curDd = ($t->due_date && strpos((string) $t->due_date, '0000') !== 0) ? (string) $t->due_date : null;
@@ -17491,8 +17515,8 @@ case 'gantt_move':
     }
     cnp_task_lock_guard($t6);
     $holder6 = (int) ($t6->action_user ?: $t6->assignee);
-    if ($holder6 && $holder6 !== $adminId && !$FULL && (int) $t6->assignee !== $adminId && (int) $t6->created_by !== $adminId) {
-        fail('Τη λήξη τη μετακινεί ο χειριστής (' . Db::adminName($holder6) . '), ο ανάδοχος ή ο επιβλέπων', 403);
+    if ($holder6 && $holder6 !== $adminId && !cnp_task_date_boss($adminId, $FULL, $t6)) {
+        fail('Τη λήξη τη μετακινεί ο χειριστής (' . Db::adminName($holder6) . '), ο ανάδοχος, ο επιβλέπων ή ο Project Manager', 403);
     }
     $st6 = preg_match('/^\d{4}-\d{2}-\d{2}$/', $in['start'] ?? '') ? $in['start'] : null;
     $en6 = preg_match('/^\d{4}-\d{2}-\d{2}$/', $in['end'] ?? '') ? $in['end'] : null;

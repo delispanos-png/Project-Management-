@@ -4599,8 +4599,8 @@ async function openTask(id, entryId, opts) {
   const dueLock = d.canDue === undefined ? !!(dueHolder && dueHolder !== me.id) : !d.canDue;
   const schedLock = !!(t.sched && d.canDeadline === false);
   /* ball-rule: ok — δικαίωμα αλλαγής deadline (ανάδοχος/επιβλέπων), όχι «ποιανού είναι». */
-  const schedWho = [t.assignee ? adminName(t.assignee) + ' (ανάδοχος)' : '', creatorId ? adminName(creatorId) + ' (επιβλέπων)' : '']
-    .filter(Boolean).join(' ή ') || 'ο διαχειριστής';
+  const schedWho = [t.assignee ? adminName(t.assignee) + ' (ανάδοχος)' : '', creatorId ? adminName(creatorId) + ' (επιβλέπων)' : '', 'τον Project Manager']
+    .filter(Boolean).join(' ή ');
   const ovl = document.createElement('div'); ovl.className = 'ovl';   // κλικ έξω ΔΕΝ κλείνει
   const dr = document.createElement('div'); dr.className = 'drawer tk-modal';
   dr.dataset.task = id;            // ώστε να ξέρει ο επόμενος ξανασχεδιασμός σε ποια εργασία ανήκε το πρόχειρο
