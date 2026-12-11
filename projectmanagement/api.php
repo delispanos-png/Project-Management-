@@ -10,6 +10,7 @@ require_once __DIR__ . '/boot.php';
 use WHMCS\Database\Capsule;
 use WHMCS\Module\Addon\CloudonProjects\Auto;
 use WHMCS\Module\Addon\CloudonProjects\Db;
+use WHMCS\Module\Addon\CloudonProjects\MailTickets;
 use WHMCS\Module\Addon\CloudonProjects\Todo;
 use WHMCS\Module\Addon\CloudonProjects\Time;
 use WHMCS\Module\Addon\CloudonProjects\Notify;
@@ -40,6 +41,7 @@ use WHMCS\Module\Addon\CloudonProjects\Offers\OfferTypes;
 use WHMCS\Module\Addon\SupportContracts\Db as ScDb;
 
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Db.php';
+require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/MailTickets.php';
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Aade.php';
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Pbx3cx/Presence.php';
 require_once __DIR__ . '/../modules/addons/cloudonprojects/lib/Time.php';
@@ -1321,15 +1323,30 @@ function cnp_is_ticket_manager($adminId)
     return in_array((int) $adminId, cnp_ticket_managers(), true);
 }
 /** Βλέπει/χειρίζεται αυτό το ticket; Χωρίς ανάθεση → μόνο οι υπεύθυνοι. Με ανάθεση → υπεύθυνοι, πλήρης πρόσβαση, ο ίδιος. */
-function cnp_ticket_visible($adminId, $isFull, $flag)
+function cnp_ticket_visible($adminId, $isFull, $flag, $ticketId = 0)
 {
     if (cnp_is_ticket_manager($adminId)) {
+        return true;
+    }
+    /* Όποιος άνοιξε ticket εκ μέρους πελάτη το βλέπει πάντα (11/12/2026). */
+    if ($ticketId && in_array((int) $ticketId, cnp_tickets_i_opened($adminId), true)) {
         return true;
     }
     if ((int) $flag === 0) {
         return false;
     }
     return $isFull || (int) $flag === (int) $adminId;
+}
+/** Tickets που άνοιξε ο ίδιος εκ μέρους πελάτη (mod_cpm_ticket_channel.by_admin). */
+function cnp_tickets_i_opened($adminId)
+{
+    static $c = [];
+    if (!isset($c[$adminId])) {
+        $c[$adminId] = Capsule::schema()->hasTable('mod_cpm_ticket_channel')
+            ? array_map('intval', Capsule::table('mod_cpm_ticket_channel')->where('by_admin', (int) $adminId)->pluck('ticket_id')->all())
+            : [];
+    }
+    return $c[$adminId];
 }
 /** Απάντηση προς τον πελάτη: ΜΟΝΟ οι υπεύθυνοι tickets (10/12/2026). */
 function cnp_can_reply_clients($adminId, $isFull)
@@ -2022,7 +2039,8 @@ function cnp_settings_keys()
         'ticket_autoclose', 'ticket_autoclose_days', 'strict_areas', 'overrun_on', 'overrun_pct',
         'cards_on', 'cards_team', 'cards_esc_team', 'cards_age_days', 'cards_idle_days', 'cards_unassigned_days',
         'storage_driver', 's3_endpoint', 's3_region', 's3_bucket', 's3_key', 's3_secret', 's3_prefix',
-        'goodday_token', 'goodday_tz', 'nudge_on', 'nudge_hours', 'nudge_esc_days'];
+        'goodday_token', 'goodday_tz', 'nudge_on', 'nudge_hours', 'nudge_esc_days',
+        'mailtk_on', 'mailtk_host', 'mailtk_port', 'mailtk_sec', 'mailtk_user', 'mailtk_pass', 'mailtk_dept'];
 }
 
 /** Token GoodDay (εισαγωγή εργασιών): κρυπτογραφημένο στη βάση, ΠΟΤΕ προς τον browser/logs. */
@@ -4975,7 +4993,8 @@ function cnp_action_cap($action)
         $add('clients.offers|projects.portfolio.edit', ['project_from_offer']);
 
         /* ── ΥΠΟΣΤΗΡΙΞΗ ── */
-        $add('support.tickets', ['tickets', 'ticket', 'ticket_att']);
+        $add('support.tickets', ['tickets', 'ticket', 'ticket_att', 'ticket_new_meta', 'ticket_client_find']);
+        $add('support.tickets.edit', ['ticket_new']);   // νέο ticket εκ μέρους πελάτη (11/12/2026)
         /* (05/11/2026) Ήταν ανοιχτά σε όλους, ενώ σερβίρουν δεδομένα tickets. Το ksearch δείχνει tickets μόνο με support.tickets. */
         $add('support.tickets', ['ai_suggest', 'ai_summary', 'mynext']);
         $add('support.kb|support.tickets', ['ksearch']);
@@ -5067,7 +5086,7 @@ function cnp_action_cap($action)
         $add('admin.users.delete', ['user_del']);
         $add('admin.settings', ['settings_get', 'tcats', 'tquotas']);
         $add('admin.settings.edit', ['settings_save', 'status_save', 'status_move', 'type_save', 'tcat_save',
-            'tcat_reorder', 'canned_save', 'lead_field_save', 'tquota_save', 'storage_test']);
+            'tcat_reorder', 'canned_save', 'lead_field_save', 'tquota_save', 'storage_test', 'mailtk_test', 'mailtk_run']);
         $add('admin.settings.delete', ['status_del', 'type_del', 'tcat_del', 'canned_del',
             'lead_field_del', 'tquota_del']);
         $add('admin.autos', ['autos', 'auto_recipes']);
@@ -6173,7 +6192,7 @@ case 'myday':
                     ->whereNotIn('status', ['Closed', 'Cancelled'])
                     ->first(['id', 'tid', 'title', 'name', 'flag', 'date']);
                 if (!$tkS) { continue; }
-                if (!cnp_ticket_visible($adminId, $FULL, (int) $tkS->flag)) { continue; }
+                if (!cnp_ticket_visible($adminId, $FULL, (int) $tkS->flag, (int) $sl->ticketid)) { continue; }
                 $dueTs = strtotime((string) $sl->sla_due);
                 $dl[] = ['kind' => 'sla', 'id' => (int) $tkS->id, 'title' => (string) $tkS->title,
                     'sub' => 'SLA · #' . $tkS->tid . ($tkS->name ? ' · ' . $tkS->name : ''), 'color' => '',
@@ -14401,12 +14420,13 @@ case 'tickets':
        Τα χωρίς ανάθεση τα βλέπουν ΜΟΝΟ οι υπεύθυνοι (10/12/2026). */
     $TKM = cnp_is_ticket_manager($adminId);
     if (!$TKM) {
+        $mineOpened = cnp_tickets_i_opened($adminId) ?: [0];      // όσα άνοιξε ο ίδιος εκ μέρους πελάτη
         if ($view === 'unassigned') {
             $tq->whereRaw('1 = 0');
         } elseif ($FULL) {
-            $tq->where('flag', '>', 0);
+            $tq->where(function ($w) use ($mineOpened) { $w->where('flag', '>', 0)->orWhereIn('id', $mineOpened); });
         } else {
-            $tq->where('flag', $adminId);
+            $tq->where(function ($w) use ($adminId, $mineOpened) { $w->where('flag', $adminId)->orWhereIn('id', $mineOpened); });
         }
     }
     if ($q !== '') {
@@ -14449,7 +14469,8 @@ case 'tickets':
        εκτός από «Χωρίς ανάθεση»)· χωρίς αναζήτηση/φίλτρα — το σύνολο κάθε κατάστασης. */
     $tabCounts = (function () use ($FULL, $adminId, $TKM) {
         $ours = Db::tkOursSql('t');
-        $own = $TKM ? '1' : ($FULL ? 'COALESCE(t.flag, 0) > 0' : 't.flag = ' . (int) $adminId);
+        $opened = implode(',', cnp_tickets_i_opened($adminId) ?: [0]);
+        $own = $TKM ? '1' : ('(' . ($FULL ? 'COALESCE(t.flag, 0) > 0' : 't.flag = ' . (int) $adminId) . ' OR t.id IN (' . $opened . '))');
         $c = Capsule::selectOne("SELECT
                 SUM($own) AS open_,
                 SUM(t.flag = ?) AS mine,
@@ -14458,8 +14479,8 @@ case 'tickets':
                 SUM(($own) AND NOT $ours) AS wclient
             FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled')", [(int) $adminId]);
         $closed = Capsule::table('tbltickets')->where('status', 'Closed')
-            ->when(!$TKM && !$FULL, function ($w) use ($adminId) { $w->where('flag', $adminId); })
-            ->when(!$TKM && $FULL, function ($w) { $w->where('flag', '>', 0); })->count();
+            ->when(!$TKM && !$FULL, function ($w) use ($adminId) { $w->where(function ($x) use ($adminId) { $x->where('flag', $adminId)->orWhereIn('id', cnp_tickets_i_opened($adminId) ?: [0]); }); })
+            ->when(!$TKM && $FULL, function ($w) use ($adminId) { $w->where(function ($x) use ($adminId) { $x->where('flag', '>', 0)->orWhereIn('id', cnp_tickets_i_opened($adminId) ?: [0]); }); })->count();
         return ['open' => (int) $c->open_, 'mine' => (int) $c->mine, 'unassigned' => (int) $c->unassigned,
             'waiting' => (int) $c->waiting, 'wclient' => (int) $c->wclient, 'closed' => (int) $closed];
     })();
@@ -14493,6 +14514,7 @@ case 'tickets':
     /* Κρισιμότητα = προτεραιότητα της εργασίας του ticket (αυτήν ορίζει ο PM, 7 επίπεδα)· χωρίς εργασία → από το urgency. */
     $wpMap = Capsule::schema()->hasTable('mod_cpm_wp_tickets')
         ? Capsule::table('mod_cpm_wp_tickets')->whereIn('ticket_id', $rows->pluck('id')->all())->pluck('wp_id', 'ticket_id')->all() : [];
+    $chMap = Db::ticketChannels($rows->pluck('id')->all());     // από πού ήρθε (mail / ai / web / …)
     $prioMap = Capsule::table('mod_cpm_tasks')->whereIn('ticketid', $rows->pluck('id')->all())->orderBy('id')
         ->pluck('priority', 'ticketid')->all();
     /* Η εργασία του ticket και η στήλη της (11/12/2026): φαίνεται και αλλάζει από τη λίστα, και λέει σε ποιον είναι. */
@@ -14524,6 +14546,7 @@ case 'tickets':
             'client' => $tk->userid ? clientLabel($tk->userid) : $tk->name,
             'status' => $tk->status, 'urgency' => $tk->urgency, 'opened' => $tk->date, 'cid' => (int) $tk->userid,
             'wp' => isset($wpMap[(int) $tk->id]) ? (int) $wpMap[(int) $tk->id] : null,
+            'ch' => $chMap[(int) $tk->id] ?? 'team',
             'prio' => isset($prioMap[(int) $tk->id]) ? (int) $prioMap[(int) $tk->id] : (['High' => 2, 'Medium' => 1, 'Low' => 0][$tk->urgency] ?? 0),
             'last' => $tk->lastreply, 'age' => (int) floor((time() - strtotime($tk->date)) / 86400),
             'flag' => (int) $tk->flag ?: null, 'unread' => (bool) $tk->adminunread,
@@ -14547,7 +14570,7 @@ case 'ticket':
     if (!$tk) {
         fail('ticket', 404);
     }
-    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag, $tid)) {
         fail('ticket', 403);
     }
     $attList = function ($str, $rid) {
@@ -14725,11 +14748,44 @@ case 'ticket':
             'services' => [], 'domains' => []];
     }
 
-    out(['ctx' => $ctx,
+    /* ΡΟΛΟΙ (11/12/2026): ποιος απαντά στον πελάτη (ανάθεση ticket — μόνο αυτός),
+       ποιος το κάνει τεχνικά (υπεύθυνος εργασίας) και σε ποιον είναι η μπάλα τώρα.
+       Μπάλα: ίδιος κανόνας με τη λίστα (Db::tkOursSql) — τελευταίο μήνυμα από πελάτη
+       ή ανοιχτή εργασία εκτός «Αναμονή από πελάτη» ⇒ εμείς· αλλιώς ο πελάτης. */
+    $roles = (function () use ($tk, $tid, $task, $adminId) {
+        $mgr = Db::ticketManagers();
+        $flag = (int) $tk->flag;
+        $owner = $flag && in_array($flag, $mgr, true) ? $flag : 0;
+        $last = Capsule::table('tblticketreplies')->where('tid', $tid)->orderBy('id', 'desc')->first(['admin', 'date']);
+        $custLast = !$last || (string) $last->admin === '';
+        $st = $task ? Capsule::table('mod_cpm_statuses')->where('id', $task->status_id)->first(['is_done', 'cust_wait', 'title']) : null;
+        $taskOurs = $st && !$st->is_done && !$st->cust_wait;
+        $ball = null;
+        if ($tk->status !== 'Closed') {
+            if ($custLast || $taskOurs) {
+                $who = (int) ($task->ball ?? 0) ?: (int) ($task->assignee ?? 0) ?: $owner;
+                $ball = ['side' => 'us', 'id' => $who ?: null, 'name' => $who ? Db::adminName($who) : null,
+                    'since' => $custLast ? ($last ? $last->date : $tk->date) : null,
+                    'why' => $custLast ? 'απάντησε ο πελάτης' : 'η εργασία είναι σε «' . ($st->title ?? '') . '»'];
+            } else {
+                $ball = ['side' => 'client', 'since' => $last ? $last->date : null,
+                    'why' => $st && $st->cust_wait ? 'η εργασία περιμένει τον πελάτη' : 'απαντήσαμε τελευταίοι'];
+            }
+        }
+        return [
+            'owner' => $owner ?: null, 'ownerName' => $owner ? Db::adminName($owner) : null,
+            'locked' => $owner && $owner !== (int) $adminId,
+            'tech' => $task && (int) $task->assignee ? (int) $task->assignee : null,
+            'techName' => $task && (int) $task->assignee ? Db::adminName((int) $task->assignee) : null,
+            'ball' => $ball];
+    })();
+    out(['ctx' => $ctx, 'roles' => $roles,
         'ticket' => ['id' => $tid, 'tid' => $tk->tid, 'title' => html_entity_decode((string) $tk->title, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             'client' => $tk->userid ? clientLabel($tk->userid) : $tk->name, 'clientId' => (int) $tk->userid ?: null,
             'email' => $tk->email, 'status' => $tk->status, 'urgency' => $tk->urgency,
             'flag' => (int) $tk->flag ?: null, 'dept' => (int) $tk->did, 'slaDue' => $sla,
+            'ch' => Db::ticketChannels([$tid])[$tid] ?? 'team',
+            'chBy' => Db::ticketChannelBy($tid),
             'wp' => Capsule::schema()->hasTable('mod_cpm_wp_tickets')
                 ? ((int) Capsule::table('mod_cpm_wp_tickets')->where('ticket_id', $tid)->value('wp_id') ?: null) : null,
             /* βαθμολογία πελάτη από το email ολοκλήρωσης (WP) */
@@ -14765,11 +14821,16 @@ case 'ticket_reply':
     if (!$tk || $msg === '') {
         fail('input');
     }
-    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag, $tid)) {
         fail('ticket', 403);
     }
     if (!cnp_can_reply_clients($adminId, $FULL)) {
         fail('Στον πελάτη απαντούν μόνο οι υπεύθυνοι tickets — χρησιμοποίησε εσωτερική σημείωση', 403);
+    }
+    /* ΕΝΑΣ απαντά στον πελάτη (11/12/2026): αν το ticket το χειρίζεται άλλος υπεύθυνος, μόνο εκείνος.
+       Για να απαντήσει κάποιος άλλος, πρώτα αλλάζει ρητά την ανάθεση («Ανάλαβέ το»). */
+    if ((int) $tk->flag && (int) $tk->flag !== (int) $adminId && in_array((int) $tk->flag, Db::ticketManagers(), true)) {
+        fail('Στον πελάτη απαντά ο/η ' . Db::adminName((int) $tk->flag) . ' — άφησε εσωτερική σημείωση ή ανάλαβε πρώτα το ticket', 409);
     }
     // συνημμένα: έλεγχος ΠΡΙΝ σταλεί η απάντηση, αποθήκευση WHMCS-style στο attachmentsnew
     $attNames = [];
@@ -14840,7 +14901,13 @@ case 'ticket_reply':
             'reply_id' => $rid, 'tid' => $tid, 'real_admin_id' => $adminId,
             'created_at' => date('Y-m-d H:i:s')]);
     }
-    out(['ok' => true]);
+    /* Όποιος απαντά πρώτος σε ticket χωρίς χειριστή, το αναλαμβάνει (και ως ψευδώνυμο «Support Team»). */
+    $took = false;
+    if (!(int) $tk->flag) {
+        $took = (bool) Capsule::table('tbltickets')->where('id', $tid)->where(function ($w) { $w->whereNull('flag')->orWhere('flag', 0); })
+            ->update(['flag' => (int) $adminId]);
+    }
+    out(['ok' => true, 'took' => $took]);
 
 case 'profile':                        // το προφίλ ΜΟΥ (κάθε χρήστης)
     $me8 = Capsule::table('tbladmins')->where('id', $adminId)
@@ -16208,7 +16275,7 @@ case 'ticket_att':                     // ασφαλές κατέβασμα συ
     if (!$tk) {
         fail('ticket', 404);
     }
-    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag, $tid)) {
         fail('ticket', 403);
     }
     if ($rid) {
@@ -16219,12 +16286,31 @@ case 'ticket_att':                     // ασφαλές κατέβασμα συ
     }
     $parts = array_values(array_filter(explode('|', (string) $attStr)));
     $stored = $parts[$idx] ?? null;
-    $path = $stored ? realpath(__DIR__ . '/../attachmentsnew/' . $stored) : false;
-    if (!$stored || !$path || strpos($path, realpath(__DIR__ . '/../attachmentsnew') . DIRECTORY_SEPARATOR) !== 0 || !is_file($path)) {
+    if (!$stored || $stored !== basename($stored)) {
+        fail('file', 404);
+    }
+    $dlName = preg_replace('/^\\d+_/', '', $stored);
+    /* Τα συνημμένα των tickets ζουν στο S3 του WHMCS (ticket_attachments, από 25/07/2026)· πριν διαβαζόταν
+       ΜΟΝΟ ο τοπικός attachmentsnew → κάθε συνημμένο που μπήκε από το WHMCS/WordPress έβγαζε 404 (11/12/2026). */
+    $blob = null;
+    try {
+        $fs = \Storage::ticketAttachments();
+        if ($fs->has($stored)) { $blob = (string) $fs->read($stored); }
+    } catch (\Throwable $e) {
+    }
+    if ($blob !== null) {
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . $dlName . '"');
+        header('Content-Length: ' . strlen($blob));
+        echo $blob;
+        exit;
+    }
+    $path = realpath(__DIR__ . '/../attachmentsnew/' . $stored);
+    if (!$path || strpos($path, realpath(__DIR__ . '/../attachmentsnew') . DIRECTORY_SEPARATOR) !== 0 || !is_file($path)) {
         fail('file', 404);
     }
     header('Content-Type: application/octet-stream');
-    header('Content-Disposition: attachment; filename="' . preg_replace('/^\\d+_/', '', $stored) . '"');
+    header('Content-Disposition: attachment; filename="' . $dlName . '"');
     header('Content-Length: ' . filesize($path));
     readfile($path);
     exit;
@@ -16235,7 +16321,7 @@ case 'ticket_update':
     if (!$tk) {
         fail('ticket', 404);
     }
-    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag, $tid)) {
         fail('ticket', 403);
     }
     $upd = ['ticketid' => $tid];
@@ -16358,7 +16444,7 @@ case 'ticket_note':
     }
     /* Ίδιος κανόνας με ticket/ticket_reply/ticket_update (05/11/2026): χωρίς αυτόν, χειριστής έγραφε
        σε ξένο ticket και μάλιστα δημιουργούσε εργασία πάνω του. Δικό του ή χωρίς ανάθεση = ΟΚ. */
-    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag)) {
+    if (!cnp_ticket_visible($adminId, $FULL, (int) $tk->flag, $tid)) {
         fail('Το ticket είναι ανατεθειμένο σε άλλον', 403);
     }
     $task = Db::taskForTicket($tid);
@@ -16520,6 +16606,15 @@ case 'settings_get':
     $vals['goodday_token'] = '';
     unset($gdTok9);
     if ($vals['goodday_tz'] === '') { $vals['goodday_tz'] = 'UTC'; }
+    /* Email → Tickets: ο κωδικός ΔΕΝ φεύγει ποτέ προς τον browser — μόνο «υπάρχει». */
+    $vals['mailtk_pass_set'] = $vals['mailtk_pass'] !== '' ? '1' : '';
+    $vals['mailtk_pass'] = '';
+    if ($vals['mailtk_port'] === '') { $vals['mailtk_port'] = '993'; }
+    if ($vals['mailtk_sec'] === '') { $vals['mailtk_sec'] = 'ssl'; }
+    if ($vals['mailtk_dept'] === '') { $vals['mailtk_dept'] = '2'; }
+    $vals['mailtk_depts'] = Capsule::table('tblticketdepartments')->orderBy('order')->get(['id', 'name'])
+        ->map(function ($d) { return ['id' => (int) $d->id, 'name' => (string) $d->name]; })->all();
+    $vals['mailtk_recent'] = MailTickets::recent();
     $vals['s3_secret_set'] = $vals['s3_secret'] !== '' ? '1' : '';   // δεν εκθέτουμε το secret
     $vals['s3_secret'] = '';
     /* Το AI key είναι μυστικό όπως κάθε άλλο: δεν φεύγει ποτέ προς τον browser.
@@ -16561,7 +16656,14 @@ case 'settings_save':
             continue;
         }
         // Κενό σε πεδίο μυστικού σημαίνει «μην αλλάξεις», όχι «σβήσε».
-        if (in_array($k, ['s3_secret', 'ai_api_key', 'goodday_token'], true) && trim((string) $v) === '') { continue; }
+        if (in_array($k, ['s3_secret', 'ai_api_key', 'goodday_token', 'mailtk_pass'], true) && trim((string) $v) === '') { continue; }
+        if ($k === 'mailtk_pass') {       // κωδικός email: ΟΧΙ trim/κόψιμο — αποθηκεύεται όπως γράφτηκε, κρυπτογραφημένος
+            $in['settings'][$k] = $v = cnp_vault_enc((string) $v);
+            $ex = Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', $k);
+            if ($ex->exists()) { $ex->update(['value' => $v]); } else { Capsule::table('tbladdonmodules')->insert(['module' => 'cloudonprojects', 'setting' => $k, 'value' => $v]); }
+            continue;
+        }
+        if ($k === 'mailtk_port' && trim((string) $v) !== '' && !ctype_digit(trim((string) $v))) { fail('Η θύρα πρέπει να είναι αριθμός (συνήθως 993)'); }
         $v = mb_substr(trim((string) $v), 0, 500);
         if ($k === 'goodday_token') {
             if (!preg_match('/^[\x21-\x7e]{8,300}$/', $v)) { fail('Το token GoodDay δεν μοιάζει έγκυρο (χωρίς κενά, 8+ χαρακτήρες).'); }
@@ -16576,6 +16678,76 @@ case 'settings_save':
         }
     }
     out(['ok' => true]);
+
+/* ── Νέο ticket ΕΚ ΜΕΡΟΥΣ του πελάτη (11/12/2026) ─────────────────────────────────────
+   Ο συνάδελφος γράφει ό,τι ζήτησε ο πελάτης (τηλέφωνο, email σε προσωπικό κουτί, από κοντά)·
+   το ticket ανοίγει ΩΣ πελάτης (το μήνυμα φαίνεται δικό του), ποιος το πέρασε και από ποιο
+   κανάλι καταγράφεται στο mod_cpm_ticket_channel. */
+case 'ticket_new_meta':
+    if (!cnp_has_cap($adminId, $FULL, 'support.tickets')) { fail('forbidden', 403); }
+    out(['depts' => Capsule::table('tblticketdepartments')->orderBy('order')->get(['id', 'name'])
+            ->map(function ($d) { return ['id' => (int) $d->id, 'name' => (string) $d->name]; })->all(),
+        'mgr' => cnp_is_ticket_manager($adminId)]);
+
+case 'ticket_client_find':
+    if (!cnp_has_cap($adminId, $FULL, 'support.tickets')) { fail('forbidden', 403); }
+    $q7 = trim((string) ($_GET['q'] ?? ''));
+    if (mb_strlen($q7) < 2) { out(['clients' => []]); }
+    $like7 = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q7) . '%';
+    $digits7 = preg_replace('/\D/', '', $q7);
+    $cl7 = Capsule::table('tblclients')->where(function ($w) use ($like7, $digits7, $q7) {
+        $w->where('companyname', 'like', $like7)->orWhere('email', 'like', $like7)
+          ->orWhere(Capsule::raw("CONCAT(firstname,' ',lastname)"), 'like', $like7);
+        if (strlen($digits7) >= 6) { $w->orWhere(Capsule::raw("REPLACE(REPLACE(REPLACE(REPLACE(phonenumber,' ',''),'-',''),'+',''),'.','')"), 'like', '%' . substr($digits7, -10) . '%'); }
+        if (ctype_digit($q7)) { $w->orWhere('id', (int) $q7); }
+    })->orderByRaw("status='Active' DESC")->orderBy('companyname')->limit(12)
+        ->get(['id', 'firstname', 'lastname', 'companyname', 'email', 'status']);
+    out(['clients' => $cl7->map(function ($c) {
+        return ['id' => (int) $c->id, 'name' => clientLabel($c->id), 'person' => trim($c->firstname . ' ' . $c->lastname),
+            'email' => (string) $c->email, 'status' => (string) $c->status,
+            'contacts' => Capsule::table('tblcontacts')->where('userid', $c->id)->orderBy('firstname')->limit(20)
+                ->get(['id', 'firstname', 'lastname', 'email'])
+                ->map(function ($x) { return ['id' => (int) $x->id, 'name' => trim($x->firstname . ' ' . $x->lastname), 'email' => (string) $x->email]; })->all()];
+    })->all()]);
+
+case 'ticket_new':
+    if (!cnp_has_cap($adminId, $FULL, 'support.tickets')) { fail('Δεν έχεις δικαίωμα δημιουργίας ticket', 403); }
+    $subj7 = mb_substr(trim((string) ($in['subject'] ?? '')), 0, 250);
+    $body7 = trim((string) ($in['body'] ?? ''));
+    if ($subj7 === '' || $body7 === '') { fail('Γράψε θέμα και τι ζήτησε ο πελάτης'); }
+    $ch7 = in_array($in['channel'] ?? '', ['phone', 'mail', 'person', 'other'], true) ? $in['channel'] : 'phone';
+    $cid7 = (int) ($in['client'] ?? 0);
+    $ctid7 = (int) ($in['contact'] ?? 0);
+    $p7 = ['deptid' => (int) ($in['dept'] ?? 0) ?: 2, 'subject' => $subj7, 'message' => mb_substr($body7, 0, 60000),
+        'priority' => in_array($in['prio'] ?? '', ['Low', 'Medium', 'High'], true) ? $in['prio'] : 'Medium',
+        'markdown' => false, 'admin' => false, 'noemail' => empty($in['notify'])];
+    if ($cid7) {
+        if (!Capsule::table('tblclients')->where('id', $cid7)->exists()) { fail('Ο πελάτης δεν βρέθηκε'); }
+        $p7['clientid'] = $cid7;
+        if ($ctid7 && Capsule::table('tblcontacts')->where('id', $ctid7)->where('userid', $cid7)->exists()) { $p7['contactid'] = $ctid7; }
+    } else {
+        $nm7 = mb_substr(trim((string) ($in['name'] ?? '')), 0, 120);
+        $em7 = trim((string) ($in['email'] ?? ''));
+        if ($nm7 === '' || !filter_var($em7, FILTER_VALIDATE_EMAIL)) { fail('Διάλεξε πελάτη ή γράψε όνομα και σωστό email'); }
+        $p7['name'] = $nm7; $p7['email'] = $em7;
+    }
+    $r7 = localAPI('OpenTicket', $p7);
+    if (($r7['result'] ?? '') !== 'success' || empty($r7['id'])) { fail('Το ticket δεν άνοιξε: ' . ($r7['message'] ?? 'άγνωστο σφάλμα')); }
+    $tk7 = (int) $r7['id'];
+    Db::ticketChannelSet($tk7, $ch7, $adminId);
+    /* Όποιος απαντά σε πελάτες και το ανοίγει, το αναλαμβάνει (εκτός αν ζήτησε να μείνει ελεύθερο). */
+    if (cnp_is_ticket_manager($adminId) && !empty($in['take'])) {
+        Capsule::table('tbltickets')->where('id', $tk7)->update(['flag' => $adminId]);
+    }
+    out(['ok' => true, 'id' => $tk7, 'tid' => (string) ($r7['tid'] ?? '')]);
+
+case 'mailtk_test':                       // Email → Tickets: δοκιμή σύνδεσης IMAP
+    out(MailTickets::test());
+
+case 'mailtk_run':                        // Email → Tickets: εισαγωγή τώρα (και με τον διακόπτη κλειστό)
+    $mr = MailTickets::run(true);
+    out(['ok' => !$mr['error'], 'msg' => 'Νέα tickets: ' . $mr['ticket'] . ' · απαντήσεις: ' . $mr['reply'] . ' · αγνοήθηκαν: ' . $mr['skip']
+        . ($mr['error'] ? ' · σφάλματα: ' . implode(' | ', $mr['msgs']) : ''), 'recent' => MailTickets::recent()]);
 
 case 'storage_test':                      // health check σύνδεσης S3 (+ auto CORS)
     $stt = Storage::s3Test();
