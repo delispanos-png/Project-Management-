@@ -1328,6 +1328,15 @@ function cnp_is_ticket_manager($adminId)
    desk_status — ΠΟΤΕ σκληρό id. Δημιουργείται την πρώτη φορά που γίνεται μεταφορά, μετά το Backlog
    (το Backlog μένει η πρώτη κατάσταση: firstStatusId = νέες εργασίες). no_overrun: όσο περιμένει
    ανάθεση, δεν «τρέχει» υπέρβαση εκτίμησης. Κάθε μεταφορά γράφεται στο mod_cpm_desk_log (αναίρεση). */
+/** Το ticket το κρατά κάποιος: ανοιχτή εργασία με ανάθεση Ή μπάλα (12/12/2026). Το «Χωρίς ανάθεση» των Tickets
+    μετρά όπως ο Προθάλαμος — αλλιώς ticket με μπάλα σε άνθρωπο αλλά κενή «Ανάθεση» φαινόταν αδέσποτο (19 αντί 13). */
+function cnp_tk_held_sql($alias)
+{
+    return "EXISTS (SELECT 1 FROM mod_cpm_tasks hk JOIN mod_cpm_statuses hs ON hs.id = hk.status_id
+        WHERE hk.ticketid = $alias.id AND hs.phase IN ('wait', 'work', 'after')
+        AND (COALESCE(hk.action_user, 0) > 0 OR COALESCE(hk.assignee, 0) > 0))";   // ball-rule: ok
+}
+
 function cnp_desk_status($create = false)
 {
     $id = (int) Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', 'desk_status')->value('value');
@@ -14567,7 +14576,8 @@ case 'tickets':
         if ($view === 'mine') {
             $tq->where('flag', $adminId);
         } elseif ($view === 'unassigned') {
-            $tq->where(function ($w) { $w->where('flag', 0)->orWhereNull('flag'); });
+            $tq->where(function ($w) { $w->where('flag', 0)->orWhereNull('flag'); })
+                ->whereRaw('NOT ' . cnp_tk_held_sql('tbltickets'));
         }
     }
     /* Υπεύθυνοι tickets: όλα. Πλήρης πρόσβαση: όλα ΕΚΤΟΣ από τα χωρίς ανάθεση. Χειριστές: μόνο τα δικά τους.
@@ -14628,7 +14638,7 @@ case 'tickets':
         $c = Capsule::selectOne("SELECT
                 SUM($own) AS open_,
                 SUM(t.flag = ?) AS mine,
-                SUM(COALESCE(t.flag, 0) = 0 AND " . ($TKM ? '1' : '0') . ") AS unassigned,
+                SUM(COALESCE(t.flag, 0) = 0 AND NOT " . cnp_tk_held_sql('t') . " AND " . ($TKM ? '1' : '0') . ") AS unassigned,
                 SUM(($own) AND $ours) AS waiting,
                 SUM(($own) AND NOT $ours) AS wclient
             FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled', 'Resolved')", [(int) $adminId]);
