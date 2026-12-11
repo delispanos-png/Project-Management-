@@ -2567,7 +2567,7 @@ class Db
 
     /**
      * ΜΙΑ ΚΑΤΑΣΤΑΣΗ (11/12/2026, απόφαση χρήστη): ο χειριστής αλλάζει ΜΟΝΟ την εργασία· η κατάσταση του
-     * ticket στο WHMCS ακολουθεί. Ολοκληρώθηκε/Ακυρωμένο → Closed · «περιμένει πελάτη» (cust_wait) → Answered ·
+     * ticket στο WHMCS ακολουθεί. Ολοκληρώθηκε → Resolved (5 ημέρες → Closed) · Ακυρωμένο → Closed · «περιμένει πελάτη» (cust_wait) → Answered ·
      * οποιαδήποτε άλλη ανοιχτή → In Progress (το Customer-Reply μένει: ο πελάτης έγραψε τελευταίος).
      * Τα email στον πελάτη τα αποφασίζει ο ΥΠΑΡΧΩΝ κανόνας του WHMCS/hooks (ticket_status_email) — εδώ τίποτα.
      */
@@ -2581,7 +2581,9 @@ class Db
         if (!$s || $cur === '') { return null; }
         /* Customer-Reply ΜΕΝΕΙ (εκτός από κλείσιμο): ο πελάτης έγραψε τελευταίος — ακόμη κι αν η εργασία έμεινε
            σε «Αναμονή από πελάτη», δεν του λέμε «περιμένουμε εσάς» (11/12/2026). Η απάντησή μας το αλλάζει. */
-        if (!empty($s->is_done)) { $want = 'Closed'; }
+        /* Ολοκληρώθηκε → «Resolved» = καρτέλα «Ολοκληρωμένα»: περιμένει 5 ημέρες μήπως απαντήσει ο πελάτης,
+           μετά κλείνει (TicketIdle). Ακυρωμένο → κλείνει αμέσως. (11/12/2026, απόφαση χρήστη) */
+        if (!empty($s->is_done)) { $want = (($s->phase ?? '') === 'cancel') ? 'Closed' : 'Resolved'; }
         elseif ($cur === 'Customer-Reply') { $want = 'Customer-Reply'; }
         elseif (!empty($s->cust_wait)) { $want = 'Answered'; }
         else { $want = 'In Progress'; }

@@ -482,7 +482,7 @@ class WpTickets
     public static function custState($t, $hasAdminReply)
     {
         $st = (string) $t->status;
-        if ($st === 'Closed') { return 'done'; }
+        if ($st === 'Closed' || $st === 'Resolved') { return 'done'; }   // Resolved: ολοκληρώθηκε, κλείνει σε 5 ημέρες
         if ($st === 'Answered') { return 'waiting'; }
         if ($st === 'Open' && !(int) $t->flag && !$hasAdminReply) { return 'received'; }
         return 'progress';

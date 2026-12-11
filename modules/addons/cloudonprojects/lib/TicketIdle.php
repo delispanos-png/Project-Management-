@@ -57,9 +57,35 @@ class TicketIdle
         $out = ['warned' => [], 'closed' => [], 'skipped' => 0];
 
         foreach (Capsule::table('tbltickets')->whereNotIn('status', self::SKIP_STATUS)
-                     ->get(['id', 'tid', 'did', 'userid', 'name', 'email', 'title', 'message', 'date', 'status']) as $t) {
+                     ->get(['id', 'tid', 'did', 'userid', 'name', 'email', 'title', 'message', 'date', 'lastreply', 'status']) as $t) {
             /* Tickets του WordPress: ισχύει ο ΙΔΙΟΣ κανόνας (απόφαση χρήστη 10/12/2026). Το μήνυμα και το
                κλείσιμο φεύγουν προς το WP από τη γέφυρα· απάντηση του πελάτη εκεί ξανανοίγει το ticket. */
+            /* «ΟΛΟΚΛΗΡΩΜΕΝΑ» (Resolved, 11/12/2026): η εργασία ολοκληρώθηκε. Αν ο πελάτης δεν απαντήσει σε
+               $closeDay ημέρες από την ολοκλήρωση (ή την τελευταία κίνηση), κλείνει — χωρίς δικό μας μήνυμα:
+               το email κλεισίματος/βαθμολογίας το στέλνει το WordPress ή το WHMCS. Αν απαντήσει, γίνεται
+               Customer-Reply και η εργασία ξανανοίγει (hooks.php). */
+            if ($t->status === 'Resolved') {
+                /* Ανοιχτή εργασία = δεν έχει ολοκληρωθεί στην πράξη (π.χ. «Resolved» από το WHMCS με το χέρι) — δεν κλείνει. */
+                if (Capsule::table('mod_cpm_tasks')->where('ticketid', $t->id)->whereNull('completed_at')->exists()) {
+                    $out['skipped']++;
+                    continue;
+                }
+                $ref = max(strtotime((string) ($t->lastreply ?: $t->date)),
+                    (int) strtotime((string) Capsule::table('mod_cpm_tasks')->where('ticketid', $t->id)->max('completed_at')));
+                $daysR = (int) floor((strtotime('today') - strtotime(date('Y-m-d', $ref))) / 86400);
+                if ($daysR >= $closeDay) {
+                    if (!$dry) {
+                        localAPI('UpdateTicket', ['ticketid' => (int) $t->id, 'status' => 'Closed'], self::who());
+                        Capsule::table('mod_cpm_ticket_idle')->updateOrInsert(['ticket_id' => (int) $t->id],
+                            ['closed_at' => date('Y-m-d H:i:s'), 'created_at' => date('Y-m-d H:i:s')]);
+                        logActivity('CloudOn PM: κλείσιμο ολοκληρωμένου ticket #' . $t->tid . ' — ' . $daysR . ' ημέρες χωρίς απάντηση πελάτη');
+                    }
+                    $out['closed'][] = ['tid' => $t->tid, 'title' => $t->title, 'days' => $daysR, 'resolved' => true];
+                } else {
+                    $out['skipped']++;
+                }
+                continue;
+            }
             $last = Capsule::table('tblticketreplies')->where('tid', $t->id)
                 ->orderBy('id', 'desc')->first(['admin', 'date']);
             // Χωρίς δική μας απάντηση, το ticket περιμένει ΕΜΑΣ — δεν το κλείνουμε.

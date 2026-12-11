@@ -429,11 +429,15 @@ add_hook('ClientAreaPageViewQuote', 1, function ($vars) {
    mod_cpm_ai_calls) γεννούν εργασία χωρίς ταυτοποιημένο πελάτη. Όταν ο χειριστής κλείσει το
    ticket, η δουλειά τελείωσε — η εργασία έμενε ανοιχτή και φούσκωνε τις λίστες (#884893 → #863).
    Μόνο για ΑΥΤΑ τα tickets: σε tickets πελατών η εργασία μπορεί να συνεχίζει (π.χ. τιμολόγηση). */
-function cnp_ai_ticket_close_task($ticketId, $status)
+function cnp_ai_ticket_close_task($ticketId, $status, $byCustomer = false)
 {
     try {
         $ticketId = (int) $ticketId;
         if ($ticketId <= 0 || !cloudonprojects_ready()) { return; }
+        /* Η αλλαγή ήρθε ΑΠΟ την εργασία (Db::syncTicketFromTask) — δεν ξαναγυρίζει πίσω. */
+        if (Db::$tkSyncing) { return; }
+        /* «Resolved» = ολοκληρωμένο που περιμένει 5 ημέρες: η εργασία μένει ολοκληρωμένη. */
+        if ((string) $status === 'Resolved') { return; }
         /* ΞΑΝΑΝΟΙΞΕ το ticket → ξανανοίγει και η εργασία, ΑΝ την είχαμε κλείσει εμείς αυτόματα
            (σημείωση «Έκλεισε αυτόματα…» ή το μαζικό «Λύθηκε: το ticket…»). Εργασία που έκλεισε
            άνθρωπος με δική του σημείωση δεν την αγγίζουμε. (04/11/2026: #884893 ξανάνοιξε, #863 έμενε κλειστή) */
@@ -444,6 +448,18 @@ function cnp_ai_ticket_close_task($ticketId, $status)
                         ->orWhere('completed_note', 'like', 'Λύθηκε: το ticket%'); })->pluck('id') as $tk0) {
                 Db::moveTask($tk0, Db::firstStatusId(), (int) ($_SESSION['adminid'] ?? 0) ?: null, null);
                 logActivity('CPM: εργασία #' . $tk0 . ' ξανάνοιξε — το ticket #' . $tid0 . ' ξανάνοιξε (' . $status . ')');
+            }
+            /* ΑΠΑΝΤΗΣΕ Ο ΠΕΛΑΤΗΣ σε ολοκληρωμένο (11/12/2026): το θέμα δεν έκλεισε — η εργασία ξανανοίγει
+               εκεί που ήταν πριν ολοκληρωθεί (prev_status_id). Τα ακυρωμένα μένουν. */
+            if ($byCustomer) {
+                $doneIds = Db::statusIds(['done']);
+                foreach (Capsule::table('mod_cpm_tasks')->where('ticketid', $ticketId)->whereIn('status_id', $doneIds)
+                        ->get(['id', 'prev_status_id']) as $tk1) {
+                    $back = ($tk1->prev_status_id && Db::status($tk1->prev_status_id)
+                        && !in_array((int) $tk1->prev_status_id, Db::closedStatusIds(), true)) ? (int) $tk1->prev_status_id : Db::firstStatusId();
+                    Db::moveTask($tk1->id, $back, null, null);
+                    Db::logActivity($tk1->id, null, 'status', 'Ξανάνοιξε: ο πελάτης απάντησε στο ticket #' . $tid0);
+                }
             }
             return;
         }
@@ -482,7 +498,7 @@ add_hook('TicketClose', 2, function ($vars) {
 /* Απάντηση πελάτη σε κλειστό ticket = ξανανοίγει → ξανανοίγει και η εργασία που είχαμε κλείσει αυτόματα. */
 add_hook('TicketUserReply', 3, function ($vars) {
     $st = (string) Capsule::table('tbltickets')->where('id', (int) ($vars['ticketid'] ?? 0))->value('status');
-    if ($st !== '' && !in_array($st, ['Closed', 'Cancelled'], true)) { cnp_ai_ticket_close_task($vars['ticketid'] ?? 0, $st); }
+    if ($st !== '' && !in_array($st, ['Closed', 'Cancelled'], true)) { cnp_ai_ticket_close_task($vars['ticketid'] ?? 0, $st, true); }
 });
 
 /* ---- Tickets του WordPress: η κατάσταση του WHMCS είναι ο MASTER (10/12/2026) ----

@@ -14408,8 +14408,11 @@ case 'tickets':
         $tq->orderBy('lastreply', 'desc');   // φίλτρο κατηγορίας: όλα τα statuses
     } elseif ($view === 'closed') {
         $tq->where('status', 'Closed')->orderBy('lastreply', 'desc');
+    } elseif ($view === 'done') {
+        /* «Ολοκληρωμένα» (11/12/2026): η εργασία ολοκληρώθηκε, περιμένουμε 5 ημέρες μήπως απαντήσει ο πελάτης. */
+        $tq->where('status', 'Resolved')->orderBy('lastreply', 'desc');
     } else {
-        $tq->whereNotIn('status', ['Closed', 'Cancelled'])->orderBy('lastreply', 'desc');
+        $tq->whereNotIn('status', ['Closed', 'Cancelled', 'Resolved'])->orderBy('lastreply', 'desc');
         if ($view === 'mine') {
             $tq->where('flag', $adminId);
         } elseif ($view === 'unassigned') {
@@ -14477,12 +14480,13 @@ case 'tickets':
                 SUM(COALESCE(t.flag, 0) = 0 AND " . ($TKM ? '1' : '0') . ") AS unassigned,
                 SUM(($own) AND $ours) AS waiting,
                 SUM(($own) AND NOT $ours) AS wclient
-            FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled')", [(int) $adminId]);
+            FROM tbltickets t WHERE t.status NOT IN ('Closed', 'Cancelled', 'Resolved')", [(int) $adminId]);
+        $resolved = (int) Capsule::selectOne("SELECT SUM($own) AS n FROM tbltickets t WHERE t.status = 'Resolved'")->n;
         $closed = Capsule::table('tbltickets')->where('status', 'Closed')
             ->when(!$TKM && !$FULL, function ($w) use ($adminId) { $w->where(function ($x) use ($adminId) { $x->where('flag', $adminId)->orWhereIn('id', cnp_tickets_i_opened($adminId) ?: [0]); }); })
             ->when(!$TKM && $FULL, function ($w) use ($adminId) { $w->where(function ($x) use ($adminId) { $x->where('flag', '>', 0)->orWhereIn('id', cnp_tickets_i_opened($adminId) ?: [0]); }); })->count();
         return ['open' => (int) $c->open_, 'mine' => (int) $c->mine, 'unassigned' => (int) $c->unassigned,
-            'waiting' => (int) $c->waiting, 'wclient' => (int) $c->wclient, 'closed' => (int) $closed];
+            'waiting' => (int) $c->waiting, 'wclient' => (int) $c->wclient, 'done' => $resolved, 'closed' => (int) $closed];
     })();
     /* 101 για να ξέρουμε αν υπάρχουν κι άλλα — η οθόνη το λέει, αντί να μοιάζει με σύνολο (05/11/2026). */
     $rows = $tq->limit(101)->get(['id', 'tid', 'did', 'userid', 'name', 'title', 'status', 'urgency',
