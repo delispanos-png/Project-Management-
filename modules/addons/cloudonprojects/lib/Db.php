@@ -2556,7 +2556,47 @@ class Db
             require_once __DIR__ . '/Auto.php';
         }
         Auto::run('task_status', ['taskId' => (int) $id, 'statusId' => (int) $statusId]);
+        try { self::syncTicketFromTask((int) $id); } catch (\Throwable $e) {
+            if (function_exists('logActivity')) { logActivity('CPM: συγχρονισμός ticket από εργασία #' . (int) $id . ' απέτυχε — ' . $e->getMessage()); }
+        }
         return true;
+    }
+
+    /** true όσο η κατάσταση ticket αλλάζει ΑΠΟ εργασία — να μην ξαναγυρίσει (hooks.php). */
+    public static $tkSyncing = false;
+
+    /**
+     * ΜΙΑ ΚΑΤΑΣΤΑΣΗ (11/12/2026, απόφαση χρήστη): ο χειριστής αλλάζει ΜΟΝΟ την εργασία· η κατάσταση του
+     * ticket στο WHMCS ακολουθεί. Ολοκληρώθηκε/Ακυρωμένο → Closed · «περιμένει πελάτη» (cust_wait) → Answered ·
+     * οποιαδήποτε άλλη ανοιχτή → In Progress (το Customer-Reply μένει: ο πελάτης έγραψε τελευταίος).
+     * Τα email στον πελάτη τα αποφασίζει ο ΥΠΑΡΧΩΝ κανόνας του WHMCS/hooks (ticket_status_email) — εδώ τίποτα.
+     */
+    public static function syncTicketFromTask($taskId)
+    {
+        if (self::$tkSyncing) { return null; }
+        $t = self::task($taskId);
+        if (!$t || !(int) $t->ticketid) { return null; }
+        $s = self::status($t->status_id);
+        $cur = (string) Capsule::table('tbltickets')->where('id', (int) $t->ticketid)->value('status');
+        if (!$s || $cur === '') { return null; }
+        if (!empty($s->is_done)) { $want = 'Closed'; }
+        elseif (!empty($s->cust_wait)) { $want = 'Answered'; }
+        else { $want = $cur === 'Customer-Reply' ? 'Customer-Reply' : 'In Progress'; }
+        if ($cur === $want) { return null; }
+        $who = (string) (Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')
+            ->where('setting', 'ticket_alias_admin')->value('value') ?: 'support');
+        self::$tkSyncing = true;
+        try {
+            $r = localAPI('UpdateTicket', ['ticketid' => (int) $t->ticketid, 'status' => $want], $who);
+            if (($r['result'] ?? '') !== 'success') { return null; }
+            /* WordPress: κλείσιμο/ξανάνοιγμα αμέσως (αλλιώς ο κύκλος των 2΄ το πιάνει). */
+            if (class_exists(__NAMESPACE__ . '\\WpTickets')) {
+                try { WpTickets::pushState((int) $t->ticketid); } catch (\Throwable $e) { }
+            }
+        } finally {
+            self::$tkSyncing = false;
+        }
+        return $want;
     }
 
     /**

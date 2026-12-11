@@ -448,11 +448,15 @@ function cnp_ai_ticket_close_task($ticketId, $status)
             return;
         }
         if (strcasecmp((string) $status, 'Closed') !== 0) { return; }
+        /* Το κλείσιμο ήρθε ΑΠΟ την εργασία (Db::syncTicketFromTask) — η εργασία έχει ήδη κλείσει. */
+        if (Db::$tkSyncing) { return; }
         $tk = Capsule::table('tbltickets')->where('id', $ticketId)->first(['tid', 'email']);
         if (!$tk) { return; }
         $isAi = preg_match('/^pbx-[a-z0-9.-]*@cloudon\.gr$/i', (string) $tk->email)
             || Capsule::table('mod_cpm_ai_calls')->where('ticket_id', $ticketId)->exists();
-        if (!$isAi) { return; }
+        /* (11/12/2026) ΜΙΑ ΚΑΤΑΣΤΑΣΗ: ticket που κλείνει (αυτόματο κλείσιμο 5 ημερών, «και κλείσιμο ticket»,
+           κλείσιμο από WHMCS) κλείνει και την εργασία του — για ΟΛΑ τα tickets, όχι μόνο της AI ρεσεψιόν.
+           Η σημείωση «Έκλεισε αυτόματα: το ticket…» την ξανανοίγει αν απαντήσει ο πελάτης. */
         $done = Db::doneStatusId();
         $closedIds = Db::statusIds(['done', 'cancel']);
         $admin = (int) ($_SESSION['adminid'] ?? 0) ?: null;
@@ -462,8 +466,8 @@ function cnp_ai_ticket_close_task($ticketId, $status)
             foreach (Capsule::table('mod_cpm_timelogs')->where('task_id', $t->id)->where('running', 1)->pluck('id') as $lid) {
                 Db::stopTimer($lid);
             }
-            Db::moveTask($t->id, $done, $admin, 'Έκλεισε αυτόματα: το ticket #' . $tk->tid . ' (AI ρεσεψιόν) έκλεισε.');
-            logActivity('CPM: εργασία #' . $t->id . ' έκλεισε μαζί με το ticket #' . $tk->tid . ' (AI ρεσεψιόν)');
+            Db::moveTask($t->id, $done, $admin, 'Έκλεισε αυτόματα: το ticket #' . $tk->tid . ($isAi ? ' (AI ρεσεψιόν)' : '') . ' έκλεισε.');
+            logActivity('CPM: εργασία #' . $t->id . ' έκλεισε μαζί με το ticket #' . $tk->tid . ($isAi ? ' (AI ρεσεψιόν)' : ''));
         }
     } catch (\Throwable $e) {
         if (function_exists('logActivity')) { logActivity('CPM: κλείσιμο εργασίας από ticket απέτυχε — ' . $e->getMessage()); }
