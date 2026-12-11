@@ -18947,7 +18947,8 @@ case 'tk_triage':                        /* 🎯 ΠΡΟΤΑΣΕΙΣ ΕΞΥΠΗΡ
         if ($uid && $wt) { foreach ($trPast[$uid] ?? [] as $pid => $pw) { if ($pid !== $id && array_intersect($wt, $pw)) { $rep++; } } }
         if ($rep) { $add(min(16, 6 * $rep), 'Το έχει ξαναρωτήσει (' . $rep . ' ' . ($rep === 1 ? 'παρόμοιο ticket' : 'παρόμοια tickets') . ' σε 90 ημέρες)', 'rep'); }
         $holder = $k ? (int) ($k->action_user ?: $k->assignee) : 0;   // ball-rule: ok
-        if (!$holder && (int) $t->flag) { $holder = (int) $t->flag; }
+        /* ΟΧΙ πια το «flag» του ticket ως κάτοχος (12/12/2026): ίδιος ορισμός με Προθάλαμο / Tickets —
+           κρατά = ανάθεση ή μπάλα της ανοιχτής εργασίας. Το flag = ποιος απαντά στον πελάτη, άλλος ρόλος. */
         $c = $trCls[$id] ?? null;
         $prodId = (int) (($c->product_id ?? 0) ?: ($k->product_id ?? 0));
         $areaId = (int) ($c->area_id ?? 0);
@@ -19051,9 +19052,18 @@ case 'tk_triage':                        /* 🎯 ΠΡΟΤΑΣΕΙΣ ΕΞΥΠΗΡ
             'cands' => array_map(function ($x) { unset($x['s']); return $x; }, $cl)];
     }
     unset($it);
+    /* Tickets που ΚΡΑΤΑ ο καθένας τώρα — ίδια μέτρηση με τα κουτιά του Προθαλάμου (όλα τα ανοιχτά tickets,
+       η πιο πρόσφατη ανοιχτή εργασία, ανάθεση ή μπάλα). */
+    $tkHeld = []; $tkWait = [];
+    foreach ($trTask as $k) {
+        $h = (int) ($k->action_user ?: $k->assignee);   // ball-rule: ok (μέτρηση ανά κάτοχο)
+        if (!$h) { continue; }
+        if ((int) ($trStat[(int) $k->status_id]->cust_wait ?? 0)) { $tkWait[$h] = ($tkWait[$h] ?? 0) + 1; }
+        else { $tkHeld[$h] = ($tkHeld[$h] ?? 0) + 1; }
+    }
     $people = [];
     foreach ($trPeople as $a) {
-        $people[] = ['id' => $a, 'name' => $nm($a), 'load' => (int) ($trLoad[$a] ?? 0), 'over' => (int) ($trOver[$a] ?? 0),
+        $people[] = ['id' => $a, 'name' => $nm($a), 'load' => (int) ($trLoad[$a] ?? 0), 'tickets' => (int) ($tkHeld[$a] ?? 0), 'ticketsWait' => (int) ($tkWait[$a] ?? 0), 'over' => (int) ($trOver[$a] ?? 0),
             'hrs' => round($trHrs[$a] ?? 0, 1), 'urg' => round($trUrg[$a] ?? 0, 1), 'hd' => $hdOf($a),
             'free' => $addWd($d0, max(0, (int) ceil(($trUrg[$a] ?? 0) / $hdOf($a)) - 1)),
             'away' => isset($trAway[$a]), 'handled' => (int) ($hand[$a] ?? 0),

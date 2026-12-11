@@ -371,13 +371,14 @@ R.tkstats = async function () {
       <button class="btn btn-p btn-sm" data-tbulk="go"${nSel ? '' : ' disabled'}>Ανάθεση επιλεγμένων…</button></div>`;
     const hot = p => p.urg > 2 * p.hd;
     const side = `<div class="tks-card tkt-side"><div class="tks-h"><b>Ποιος παίρνει τι</b><span class="mut">κλικ = μόνο τα δικά του</span></div>
-      ${T.people.map(p => `<div class="tkt-pp${f.tWho === p.id ? ' on' : ''}" data-twho="${p.id}" title="${p.load} ανοιχτές εργασίες · ~${p.hrs} ώρ. συνολικά · ~${p.urg} ώρ. επείγοντα · ${p.hd} ωφέλιμες ώρες/ημέρα">
+      ${T.people.map(p => `<div class="tkt-pp${f.tWho === p.id ? ' on' : ''}" data-twho="${p.id}" title="Κρατά ${p.tickets || 0} tickets${p.ticketsWait ? ` (+${p.ticketsWait} σε αναμονή πελάτη)` : ''} · ${p.load} ανοιχτές εργασίες συνολικά (tickets + έργα) · ~${p.hrs} ώρ. δουλειάς · ~${p.urg} ώρ. επείγοντα · ${p.hd} ωφέλιμες ώρες/ημέρα">
         <div class="tkt-av">${esc(ini(p.name))}</div>
-        <div style="min-width:0"><b>${esc(p.name)}${p.away ? ' · 🌴 άδεια' : ''}</b><small>~${Math.round(p.urg)} ώρ. επείγοντα · ελεύθερος από ${dd(p.free)}</small>
+        <div style="min-width:0"><b>${esc(p.name)}${p.away ? ' · 🌴 άδεια' : ''}</b><small>${p.load} εργασίες συνολικά · ~${Math.round(p.urg)} ώρ. επείγοντα · ελεύθερος από ${dd(p.free)}</small>
           <div class="tkt-ld"><i class="${hot(p) ? 'hot' : ''}" style="width:${Math.max(3, Math.min(100, p.urg / (5 * p.hd) * 100)).toFixed(0)}%"></i></div></div>
-        <div class="tkt-cnt">${p.next}<small>+${String(p.planH).replace('.', ',')} ώρ.</small></div></div>`).join('')}
+        <div class="tkt-cnt">${p.tickets || 0}<small>tickets${p.ticketsWait ? ` +${p.ticketsWait} ⏳` : ''}</small>${p.next ? `<small style="color:#12804f">+${p.next} ${p.next === 1 ? 'πρόταση' : 'προτάσεις'}</small>` : ''}</div></div>`).join('')}
       <div class="tks-note" style="margin-top:8px">Μπάρα = επείγουσα δουλειά (εκπρόθεσμα, λήξη σε 2 εργάσιμες, Επείγουσα+) σε σχέση με μία εβδομάδα του· κόκκινη πάνω από 2 ημέρες.
-        Δεξιά = πόσα tickets της λίστας προτείνονται σε αυτόν και πόσες ώρες προσθέτουν. Ο Ντελής και η Ευστρατιάδου δεν προτείνονται.</div></div>`;
+        Δεξιά = πόσα tickets <b>κρατά τώρα</b> (ίδιος αριθμός με τον Προθάλαμο) και, με πράσινο, πόσα της λίστας του προτείνονται.
+        «Εργασίες συνολικά» = tickets + εργασίες έργων. Ο Ντελής και η Ευστρατιάδου δεν προτείνονται.</div></div>`;
     $('#tksBody').innerHTML = tiles + `<div class="tkp-legend" style="margin:2px 0 10px"><b>Σειρά</b> = πόση ώρα περιμένει ο πελάτης, αν δεν πήρε απάντηση ή ξαναέγραψε, SLA/πακέτο, επείγον, προτεραιότητα, λήξη, ακινησία, επανάληψη.
       <b>Πρόταση</b> = όποιος έχει δουλέψει τον πελάτη/προϊόν και το <b>παραδίδει νωρίτερα</b> με όσα έχει ήδη μπροστά του (κάθε πρόταση γεμίζει το πρόγραμμά του — η σειρά μετράει).
       Χρόνος ticket = εκτίμηση της εργασίας, αλλιώς τυπικός χρόνος παρόμοιων tickets (${T.typ}΄). <b>Αποφασίζετε εσείς</b> — η ανάθεση δίνει εργασία + μπάλα, έναρξη ${dd(T.start)} και λήξη = παράδοση.</div>
@@ -872,10 +873,10 @@ R.desk = async function () {
       return `<div class="dk-box${isMgr ? ' mgr' : ''}" data-drop="${id}">
         <div class="dk-bh"><div class="dk-av">${esc(ini(nameOf(id)))}</div>
           <div style="min-width:0"><b>${esc(nameOf(id))}${p.away ? ' · 🌴' : ''}</b><small>${isMgr ? 'υπεύθυνος — δεν προτείνεται' : `ελεύθερος από ${dd(p.free)}`}</small></div>
-          <div class="dk-bn">${mine.length}<br><small>tickets</small></div></div>
+          <div class="dk-bn" title="${mine.filter(x => !x.custWait).length} tickets για δουλειά${mine.some(x => x.custWait) ? ' + ' + mine.filter(x => x.custWait).length + ' σε αναμονή πελάτη' : ''}">${mine.filter(x => !x.custWait).length}<br><small>tickets${mine.some(x => x.custWait) ? ' +' + mine.filter(x => x.custWait).length + ' ⏳' : ''}</small></div></div>
         ${isMgr ? '' : `<div class="dk-cap" title="Επείγουσα δουλειά ~${Math.round(p.urg || 0)} ώρ. + σχέδιο ~${(Math.round(addH * 10) / 10).toString().replace('.', ',')} ώρ. σε μία εβδομάδα (${wk} ώρ.)">
           <i class="${(p.urg || 0) > 2 * hd ? 'hot' : ''}" style="width:${Math.min(100, (p.urg || 0) / wk * 100).toFixed(0)}%"></i><i class="add" style="width:${Math.min(100, addH / wk * 100).toFixed(0)}%"></i></div>
-        <div class="dk-capt"><span>~${Math.round(p.urg || 0)} ώρ. επείγοντα · ${p.load || 0} εργασίες</span><span>${inN ? '<b style="color:#12804f">+' + inN + '</b>' : ''}${outN ? ' <b style="color:#c0392b">−' + outN + '</b>' : ''}</span></div>`}
+        <div class="dk-capt"><span>${p.load || 0} εργασίες συνολικά · ~${Math.round(p.urg || 0)} ώρ. επείγοντα</span><span>${inN ? '<b style="color:#12804f">+' + inN + '</b>' : ''}${outN ? ' <b style="color:#c0392b">−' + outN + '</b>' : ''}</span></div>`}
         <div class="dk-bl">${show.map(x => card(x, 'box')).join('')}
           ${mine.length > show.length ? `<button class="dk-more" data-bopen="${id}">+${mine.length - show.length} ακόμη</button>` : ''}
           ${open && mine.length > 6 ? `<button class="dk-more" data-bopen="${id}">λιγότερα</button>` : ''}
