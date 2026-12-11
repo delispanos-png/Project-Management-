@@ -3745,6 +3745,71 @@ function dnd(cardSel, colSel, onDrop, onClick) {
  * δημιουργήθηκε μετά — ή που μόλις σου δόθηκε πρόσβαση — δεν υπάρχει σε αυτήν,
  * και μια ανοιχτή καρτέλα δεν το μαθαίνει ποτέ μόνη της.
  */
+/* 📁 ΜΕΤΑΦΟΡΑ ΣΕ ΕΡΓΟ — μία ή πολλές εργασίες, σε υπάρχον ή ΝΕΟ έργο (11/12/2026).
+   Π.χ. 4-5 εργασίες για την παραγγελιοληψία → «➕ Νέο έργο» → όλες μέσα, με τις υποεργασίες τους.
+   Κοινό για την καρτέλα εργασίας και τη Λίστα (επιλογή ☑). ctx: {cur, curName, client, clientName, dept}.
+   Επιστρέφει το αποτέλεσμα του server ή null αν ακυρώθηκε. */
+async function cnpMoveToProject(ids, ctx) {
+  ctx = ctx || {};
+  ids = (ids || []).map(Number).filter(Boolean);
+  if (!ids.length) { return null; }
+  if (!S.boot.projects.length) { await cnpRefreshProjects(); }
+  const many = ids.length > 1, cur = +ctx.cur || 0;
+  const canNew = cnpCan('projects.portfolio.edit');
+  const inter = S.boot.projects.filter(p => !p.client), cli = S.boot.projects.filter(p => p.client);
+  /* Πρώτα τα έργα του ίδιου πελάτη — εκεί καταλήγει συνήθως μια εργασία πελάτη. */
+  const same = ctx.client ? cli.filter(p => +p.client === +ctx.client) : [];
+  const rest = cli.filter(p => !same.includes(p));
+  const opt = p => `<option value="${p.id}"${p.id === cur ? ' selected' : ''}>${esc(p.name)}${p.clientName ? ' — ' + esc(p.clientName) : ''}</option>`;
+  const depts = S.boot.depts || [];
+  const html = [
+    `<div style="margin-bottom:10px">${many ? '<b>' + ids.length + ' εργασίες</b> θα μεταφερθούν.' : (cur ? 'Τώρα: <b>' + esc(ctx.curName || '') + '</b>.' : 'Τώρα δεν ανήκει σε έργο.')} Ο χρόνος, η συζήτηση και το ιστορικό μένουν — αλλάζει μόνο πού κρέμεται.</div>`,
+    `<select class="inp" id="pjMoveSel" data-combo style="width:100%">`,
+    canNew ? `<option value="new">➕ Νέο έργο…</option>` : '',
+    `<option value="0"${cur || many ? '' : ' selected'}>— Χωρίς έργο (μόνο department) —</option>`,
+    same.length ? `<optgroup label="Έργα του ${esc(ctx.clientName || 'πελάτη')}">${same.map(opt).join('')}</optgroup>` : '',
+    inter.length ? `<optgroup label="Εσωτερικά / R&amp;D">${inter.map(opt).join('')}</optgroup>` : '',
+    rest.length ? `<optgroup label="Έργα πελατών">${rest.map(opt).join('')}</optgroup>` : '',
+    `</select>`,
+    canNew ? `<div id="pjNewBox" hidden style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px">`
+      + `<label class="lbl">Όνομα νέου έργου</label><input class="inp" id="pjNewName" maxlength="120" placeholder="π.χ. Παραγγελιοληψία PharmacyOne" style="width:100%">`
+      + `<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><select class="inp" id="pjNewKind" style="flex:1;min-width:150px">`
+      + (ctx.client ? `<option value="client">Έργο πελάτη — ${esc(ctx.clientName || '')}</option>` : '')
+      + `<option value="internal">Εσωτερικό / R&amp;D (χωρίς πελάτη)</option></select>`
+      + `<select class="inp" id="pjNewDept" style="flex:1;min-width:150px"><option value="0">— τμήμα —</option>${depts.map(d => `<option value="${d.id}"${+d.id === +ctx.dept ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select></div>`
+      + (ctx.client || !many ? '' : `<div class="mut" style="font-size:11px;margin-top:5px">Οι εργασίες είναι διαφορετικών πελατών (ή χωρίς πελάτη) — γι' αυτό μόνο εσωτερικό έργο. Για έργο πελάτη, φτιάξ' το από τα Έργα.</div>`)
+      + `</div>` : '',
+    many ? `<label style="display:flex;gap:7px;align-items:center;margin-top:10px;font-size:12.5px"><input type="checkbox" id="pjMoveSubs" checked> μαζί με τις υποεργασίες τους</label>` : '',
+  ].join('');
+  const dlg = cnpDialog({title: many ? '📁 Μεταφορά σε έργο' : 'Σε ποιο έργο ανήκει;', body: html, ok: 'Μεταφορά', cancel: 'Άκυρο'});
+  /* Κράτα τα στοιχεία ΤΩΡΑ: ο διάλογος τα βγάζει από τη σελίδα πριν επιστρέψει. */
+  const sel = document.getElementById('pjMoveSel'), box = document.getElementById('pjNewBox');
+  const nm = document.getElementById('pjNewName'), kd = document.getElementById('pjNewKind'), dp = document.getElementById('pjNewDept');
+  const subs = document.getElementById('pjMoveSubs');
+  if (sel && many && !cur) { sel.value = canNew ? 'new' : '0'; }
+  const sync = () => { if (box) { box.hidden = sel.value !== 'new'; if (!box.hidden && nm) { setTimeout(() => nm.focus(), 0); } } };
+  if (sel) { sel.addEventListener('change', sync); cnpCombo(sel); sync(); }
+  if (!await dlg || !sel) { return null; }
+  let pid = sel.value === 'new' ? 'new' : +sel.value;
+  if (pid === 'new') {
+    const name = (nm.value || '').trim(), kind = kd.value, dept = +dp.value || 0;
+    if (!name) { toast('Γράψε όνομα για το νέο έργο', true); return null; }
+    if (!dept) { toast('Διάλεξε τμήμα για το νέο έργο', true); return null; }
+    const pr = await api('save_project', {id: 0, name, kind, client: kind === 'client' ? +ctx.client : 0, dept, visible: false}).catch(e => ({err: e.message}));
+    if (!pr || pr.err || !pr.id) { toast((pr && pr.err) || 'Το έργο δεν δημιουργήθηκε', true); return null; }
+    pid = +pr.id;
+    await cnpRefreshProjects();
+  }
+  if (!many && pid === cur) { return null; }
+  const r = await api('task_project_bulk', {tasks: ids, project: pid, subs: subs && subs.checked ? 1 : 0}).catch(e => ({err: e.message}));
+  if (!r || r.err) { toast((r && r.err) || 'Η μεταφορά απέτυχε', true); return null; }
+  const sk = r.skipped || [];
+  if (!r.moved.length && sk.length) { toast('Δεν μεταφέρθηκε: ' + sk.map(x => '#' + x.id + ' ' + x.why).join(' · '), true); return r; }
+  toast('📁 ' + r.name + ' · ' + r.moved.length + (r.moved.length === 1 ? ' εργασία' : ' εργασίες')
+    + (sk.length ? ' · ' + sk.length + ' όχι (' + sk.slice(0, 3).map(x => '#' + x.id + ' ' + x.why).join(', ') + (sk.length > 3 ? '…' : '') + ')' : ''), !!sk.length);
+  return r;
+}
+
 async function cnpRefreshProjects() {
   try {
     const b = await api('boot');
@@ -5756,32 +5821,9 @@ async function openTask(id, entryId, opts) {
   }
 
   { const mv = $('#dPjMove', dr); if (mv) { mv.onclick = async () => {
-      if (!S.boot.projects.length) { await cnpRefreshProjects(); }
-      const cur = d.project.none ? 0 : +d.project.id;
-      const mine = S.boot.projects.filter(p => p.client), inter = S.boot.projects.filter(p => !p.client);
-      const opt = p => `<option value="${p.id}"${p.id === cur ? ' selected' : ''}>${esc(p.name)}${p.clientName ? ' — ' + esc(p.clientName) : ''}</option>`;
-      const html = `<select class="inp" id="pjMoveSel" data-combo style="width:100%">
-        <option value="0"${cur ? '' : ' selected'}>— Χωρίς έργο (μόνο department) —</option>
-        ${inter.length ? `<optgroup label="Εσωτερικά / R&D">${inter.map(opt).join('')}</optgroup>` : ''}
-        ${mine.length ? `<optgroup label="Έργα πελατών">${mine.map(opt).join('')}</optgroup>` : ''}
-      </select>`;
-      /* Το cnpDialog δέχεται HTML στο `body` — δεν υπάρχει ξεχωριστό πεδίο για μαρκάρισμα. */
-      const dlg = cnpDialog({title: 'Σε ποιο έργο ανήκει;',
-        body: `<div style="margin-bottom:10px">${d.project.none ? 'Τώρα δεν ανήκει πουθενά.' : 'Τώρα: <b>' + esc(d.project.name) + '</b>'}
-          Ο χρόνος, η συζήτηση και το ιστορικό μένουν — αλλάζει μόνο πού κρέμεται.</div>${html}`,
-        ok: 'Μετακίνηση', cancel: 'Άκυρο'});
-      /* Κράτα το στοιχείο ΤΩΡΑ: ο διάλογος το βγάζει από τη σελίδα πριν επιστρέψει,
-         οπότε ένα getElementById μετά έβρισκε null και η μετακίνηση δεν γινόταν ποτέ. */
-      const sel = document.getElementById('pjMoveSel');
-      if (sel) { cnpCombo(sel); }
-      const ok = await dlg;
-      if (!ok) { return; }
-      const pid = sel ? +sel.value : cur;
-      if (pid === cur) { return; }
-      const r = await api('task_project', {task: id, project: pid}).catch(e => ({err: e.message}));
-      if (r && r.err) { toast(r.err, true); return; }
-      toast('📁 ' + r.name);
-      openTask(id);
+      const r = await cnpMoveToProject([id], {cur: d.project.none ? 0 : +d.project.id, curName: d.project.name,
+        client: d.owner ? d.owner.id : 0, clientName: d.owner ? d.owner.name : '', dept: t.dept || 0});
+      if (r && r.moved && r.moved.length) { openTask(id); }
     }; } }
   const dhl = $('#dHelp', dr); if (dhl) dhl.onclick = () => window.CNP.quickHelp && window.CNP.quickHelp({task: id, taskTitle: t.title});
 
@@ -8844,7 +8886,7 @@ async function openTeamPulse(id) {
     }; } }
 }
 
-window.CNP = {S, api, esc, cnpUiGet, cnpUiSet, cnpUiObj, cnpHttpUrl, cnpTopZ, cnpNavGuard, cnpFeedBadge, cnpReRender, stPick, cnpPushState, cnpPushEnable, cnpMatch, cnpFold, cnpCombo, cnpViewFile, cnpRenderPins, cnpMoveTask, cnpSaveTaskAsk, cnpTypeIcon, cnpPrioIcon, CNP_TYPE_ICONS, CNP_PRIO, cnpPrio, cnpPrioName, cnpPrioColor, cnpPrioOpts, timeInput, cnpTimeNorm, cnpBalanced, billingQueue, palette: cnpPalette, cnpDenied, cnpCan, sideTipHide, askDone, dFull, cnpSetDate, suStat, rteHtml, rteVal, fmtMin, fmtEur, dShort, tShort, today, toast, setTop, go, crmTabs, openLead, cnpConfirm, cnpPrompt, cnpDialog, cnpChoice, startRemote,
+window.CNP = {S, api, esc, cnpUiGet, cnpUiSet, cnpUiObj, cnpHttpUrl, cnpTopZ, cnpNavGuard, cnpFeedBadge, cnpReRender, stPick, cnpPushState, cnpPushEnable, cnpMatch, cnpFold, cnpCombo, cnpViewFile, cnpRenderPins, cnpMoveTask, cnpMoveToProject, cnpSaveTaskAsk, cnpTypeIcon, cnpPrioIcon, CNP_TYPE_ICONS, CNP_PRIO, cnpPrio, cnpPrioName, cnpPrioColor, cnpPrioOpts, timeInput, cnpTimeNorm, cnpBalanced, billingQueue, palette: cnpPalette, cnpDenied, cnpCan, sideTipHide, askDone, dFull, cnpSetDate, suStat, rteHtml, rteVal, fmtMin, fmtEur, dShort, tShort, today, toast, setTop, go, crmTabs, openLead, cnpConfirm, cnpPrompt, cnpDialog, cnpChoice, startRemote,
   adminName, adminIni, statusOf, stPill, stDot, doneStatus, typeOf, dnd, I, openTask, closeDrawer, updateBell, miniMenu,
   statusPicker, setStatusUI, CNP_ST, cnpStDef, meetPop, timerCheckPop, openTeamPulse, cnpRefreshProjects,
   cnpKpis, cnpSpark, cnpPeopleBar, cnpDayStrip, cnpWireDash, cnpLastLbl,

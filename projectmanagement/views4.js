@@ -1693,6 +1693,7 @@ async function lvScreen(E, arg) {
   /* Η κατάσταση ζει στη συνάρτηση της οθόνης ώστε η πλοήγηση μέσα στη συνεδρία να κρατά ό,τι έστησες. */
   const st = RR._st = RR._st || {cfg: null, view: null, base: null, closed: new Set(), openSubs: new Set(), more: {}, views: {mine: [], public: [], templates: [], team: [], pins: [], ui: {}, default: ''}};
   if (!st.openSubs) { st.openSubs = new Set(); }
+  if (!st.pick) { st.pick = new Set(); }   // ☑ επιλογή για μαζικές ενέργειες (11/12/2026)
   let D = RR._D || {tasks: []};
 
   c.innerHTML = `<div id="lvRoot"><div id="lvTop"></div><div id="lRes"><div class="skel" style="height:220px"></div></div></div>`;
@@ -1849,7 +1850,8 @@ async function lvScreen(E, arg) {
     }
     return E.cell ? E.cell(k, t, cfg()) : '';   // πεδία της οθόνης (π.χ. «Τι έγινε» στα Εισερχόμενα)
   };
-  const dh = () => E.drag ? LV_DH : '';
+  /* ☑ Επιλογή (11/12/2026): κουτάκι ανά γραμμή για μαζική μεταφορά σε έργο — μόνο στη Λίστα εργασιών. */
+  const dh = t => (st.pickOn && t ? `<input type="checkbox" class="lv-pick" data-pick="${t.id}" title="Επιλογή"${st.pick.has(t.id) ? ' checked' : ''}>` : '') + (E.drag ? LV_DH : '');
   const leadOf = t => E.lead ? E.lead(t) : '';
   /* Χρωματική κωδικοποίηση γραμμής (αριστερή μπάρα): προτεραιότητα / κατάσταση / έργο / προθεσμία. */
   const rowColor = t => {
@@ -1890,13 +1892,13 @@ async function lvScreen(E, arg) {
     const meta = cols.filter(k => k !== 'id' && k !== 'title').map(k => cell(k, t)).join('');
     const rc = rowColor(t);
     return `<div class="kb-item kb-trow${t._sub ? ' lv-sub' : ''}${E.rowCls ? E.rowCls(t) : ''}" data-task="${t.id}"${rc ? ` style="box-shadow:inset 3px 0 0 ${rc}"` : ''}>
-      ${dh()}${leadOf(t)}${treeLead(t)}${cfg().cols.includes('prio') || !+t.prio ? '' : window.CNP.cnpPrioIcon(t.prio)}${lead}${kidsBadge(t)}
+      ${dh(t)}${leadOf(t)}${treeLead(t)}${cfg().cols.includes('prio') || !+t.prio ? '' : window.CNP.cnpPrioIcon(t.prio)}${lead}${kidsBadge(t)}
       <span class="kb-sum-meta">${meta}</span></div>`;
   };
   const sortMark = k => { const i = cfg().sort.findIndex(x => x.f === k); return i < 0 ? '' : `<span class="lv-sm">${cfg().sort[i].d === 'desc' ? '↓' : '↑'}${cfg().sort.length > 1 ? i + 1 : ''}</span>`; };
   const icoCol = k => (k === 'prio' && cfg().prioShow === 'icon') || (k === 'type' && cfg().typeShow === 'icon');
   /* Πλάτη στηλών: ό,τι όρισε ο χρήστης, αλλιώς προεπιλογή (στενή όταν δείχνει μόνο εικονίδιο). */
-  const colW = k => k === 'title' ? 0 : (cfg().widths[k] || (icoCol(k) ? 46 : LV_W[k] || 120));
+  const colW = k => k === 'title' ? 0 : (cfg().widths[k] || (icoCol(k) ? 46 : LV_W[k] || 120)) + (st.pickOn && k === cfg().cols[0] ? 24 : 0);   // ☑ χωράει το κουτάκι
   const colsHtml = () => `<colgroup>${cfg().cols.map(k => `<col data-c="${k}"${colW(k) ? ` style="width:${colW(k)}px"` : ''}>`).join('')}</colgroup>`;
   const tblMin = () => cfg().cols.reduce((a, k) => a + (k === 'title' ? 280 : colW(k)), 0);
   const theadHtml = () => `<thead><tr>${cfg().cols.map(k =>
@@ -1904,7 +1906,7 @@ async function lvScreen(E, arg) {
   /* ⊟/⊞ για ΟΛΑ (ομάδες + υποεργασίες) μέσα στην κεφαλίδα, όπως στο GoodDay */
   const thTools = () => (cfg().groups.length || cfg().subs === 'nest')
     ? `<span class="lv-thx"><button type="button" data-lvact="collapse" title="Σύμπτυξη όλων — ομάδες και υποεργασίες">⊟</button><button type="button" data-lvact="expand" title="Ανάπτυξη όλων — ομάδες και υποεργασίες">⊞</button></span>` : '';
-  const trRow = t => { const rc = rowColor(t); return `<tr class="lv-tr${t._sub ? ' lv-sub' : ''}${E.rowCls ? E.rowCls(t) : ''}" data-task="${t.id}"${rc ? ` style="box-shadow:inset 3px 0 0 ${rc}"` : ''}>${cfg().cols.map((k, i) => `<td class="lv-td-${k}">${i ? '' : dh() + leadOf(t)}${k === 'title' ? `<span class="lv-tcell">${treeLead(t)}${cell(k, t)}${kidsBadge(t)}</span>` : cell(k, t)}</td>`).join('')}</tr>`; };
+  const trRow = t => { const rc = rowColor(t); return `<tr class="lv-tr${t._sub ? ' lv-sub' : ''}${E.rowCls ? E.rowCls(t) : ''}" data-task="${t.id}"${rc ? ` style="box-shadow:inset 3px 0 0 ${rc}"` : ''}>${cfg().cols.map((k, i) => `<td class="lv-td-${k}">${i ? '' : dh(t) + leadOf(t)}${k === 'title' ? `<span class="lv-tcell">${treeLead(t)}${cell(k, t)}${kidsBadge(t)}</span>` : cell(k, t)}</td>`).join('')}</tr>`; };
   const tblOpen = extra => `<div class="lv-tw" data-keep-style="1"><table class="lv-tbl lv-fx${extra || ''}" style="min-width:${tblMin()}px">${colsHtml()}${theadHtml()}`;
   const tableHtml = rows => `${tblOpen()}<tbody>${rows.map(trRow).join('')}</tbody></table></div>`;
   /* Πίνακας ΜΕ ομάδες (16/10/2026, όπως το GoodDay): ΕΝΑΣ πίνακας, μία κεφαλίδα, οι ομάδες ως
@@ -2032,10 +2034,16 @@ async function lvScreen(E, arg) {
       <span class="fbar-note">${n} ${E.noun}</span>
       ${cfg().display !== 'board' ? `<button class="fchip" data-lvact="collapse" title="Σύμπτυξη όλων — ομάδες και υποεργασίες">⊟</button><button class="fchip" data-lvact="expand" title="Ανάπτυξη όλων — ομάδες και υποεργασίες">⊞</button>` : ''}
       ${E.pins ? `<button class="fchip${pinOf() ? ' on' : ''}" data-lvact="pin" title="${pinOf() ? 'Καρφιτσωμένο ως «' + esc(pinOf().label) + '» — κλικ για αλλαγή' : 'Καρφίτσωσε αυτό το view στο μενού ή στην αρχική'}">📌</button>` : ''}
+      ${E.drag ? `<button class="fchip${st.pickOn ? ' on' : ''}" data-lvact="pick" title="Επιλογή εργασιών για μαζική ενέργεια — π.χ. μεταφορά σε (νέο) έργο">☑ Επιλογή</button>` : ''}
       <button class="fchip" data-lvact="csv">${I.download} CSV</button>
       <button class="fchip" data-lvact="pdf" title="Εκτύπωση / αποθήκευση ως PDF">PDF</button>
       ${E.mainBtn ? E.mainBtn() : `<button class="fchip fchip-go" data-lvact="new">${I.plus} Νέο task</button>`}
     </div>
+    ${st.pickOn ? `<div class="lv-bulk"><b>${st.pick.size}</b> επιλεγμένες
+      <button type="button" class="fchip" data-lvact="pickall" title="Όλες όσες φαίνονται με τα τωρινά φίλτρα">Όλες οι ορατές</button>
+      <button type="button" class="fchip" data-lvact="picknone">Καμία</button>
+      <button type="button" class="fchip fchip-go" data-lvact="pickmove"${st.pick.size ? '' : ' disabled'}>📁 Μεταφορά σε έργο…</button>
+      <span class="fbar-sp"></span><button type="button" class="fchip" data-lvact="pick" title="Τέλος επιλογής">✕</button></div>` : ''}
     <div class="lv-quick"${LV_QUICK.length ? '' : ' hidden'}><span class="mut">Γρήγορα:</span>${LV_QUICK.map(x => `<button type="button" class="fchip fchip-b${cfg().rules.some(r => r.qk === x.k) ? ' on' : ''}" data-lvq="${x.k}">${esc(x.label)}</button>`).join('')}</div>
     <div class="lv-sum" data-lvact="builder" title="Κλικ για ρύθμιση">${esc(sumTxt())}</div>`);
   };
@@ -2497,6 +2505,8 @@ async function lvScreen(E, arg) {
       act = e.target.closest('[data-lvact]'), more = e.target.closest('[data-lvmore]'), gh = e.target.closest('[data-lgrp]'),
       srt = e.target.closest('[data-lvsort]'), row = e.target.closest('[data-task]');
     if (e.target.closest('.lv-dh, .lv-rz') || Date.now() - (st.rzAt || 0) < 350) { return; }
+    { const pk = e.target.closest('.lv-pick'); if (pk) { e.stopPropagation(); const pid = +pk.dataset.pick;
+        if (pk.checked) { st.pick.add(pid); } else { st.pick.delete(pid); } renderTop(); return; } }
     { const tk = e.target.closest('[data-lvtk]'); if (tk) { e.stopPropagation(); window.CNP.openTicketQuick(+tk.dataset.lvtk); return; } }
     if (e.target.closest('#lvViews')) { viewsMenu($('#lvViews')); return; }
     const dsw = e.target.closest('[data-lvdisp]');
@@ -2507,6 +2517,19 @@ async function lvScreen(E, arg) {
     if (act) {
       const a = act.dataset.lvact;
       if (E.act && await E.act(a, {D: () => D, render})) { return; }   // ενέργειες της οθόνης
+      if (a === 'pick') { st.pickOn = !st.pickOn; if (!st.pickOn) { st.pick.clear(); } render(); return; }
+      if (a === 'pickall') { filtered().forEach(t => st.pick.add(t.id)); render(); return; }
+      if (a === 'picknone') { st.pick.clear(); render(); return; }
+      if (a === 'pickmove') {
+        const sel = D.tasks.filter(t => st.pick.has(t.id)); if (!sel.length) { return; }
+        /* Κοινός πελάτης/τμήμα → προσυμπλήρωση του νέου έργου· αλλιώς μόνο εσωτερικό. */
+        const one = k => { const v = [...new Set(sel.map(t => +t[k] || 0))]; return v.length === 1 ? v[0] : 0; };
+        const cl = one('client'), pj = one('project');
+        const rr = await window.CNP.cnpMoveToProject([...st.pick], {cur: 0, client: cl,
+          clientName: cl ? (sel[0].clientName || '') : '', dept: one('dept'), curName: pj ? sel[0].pname : ''});
+        if (rr && rr.moved && rr.moved.length) { st.pick.clear(); st.pickOn = false; render(); await silentReload(); }
+        return;
+      }
       if (a === 'builder') { builder(); }
       else if (a === 'who') { whoMenu(act); }
       else if (a === 'collapse' || a === 'expand') {
