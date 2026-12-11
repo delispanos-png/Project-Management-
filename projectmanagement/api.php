@@ -14901,6 +14901,12 @@ case 'ticket_reply':
             'reply_id' => $rid, 'tid' => $tid, 'real_admin_id' => $adminId,
             'created_at' => date('Y-m-d H:i:s')]);
     }
+    /* Η απάντηση βάζει «Answered»· αν η εργασία δεν είναι σε «Αναμονή από πελάτη», το ticket είναι ακόμη σε
+       εμάς → «In Progress» (μία κατάσταση: της εργασίας — 11/12/2026). Με ρητή κατάσταση (π.χ. κλείσιμο) δεν αγγίζουμε. */
+    if (empty($in['status'])) {
+        $tkTask = Db::taskForTicket($tid);
+        if ($tkTask) { try { Db::syncTicketFromTask((int) $tkTask->id); } catch (\Throwable $e) { } }
+    }
     /* Όποιος απαντά πρώτος σε ticket χωρίς χειριστή, το αναλαμβάνει (και ως ψευδώνυμο «Support Team»). */
     $took = false;
     if (!(int) $tk->flag) {
