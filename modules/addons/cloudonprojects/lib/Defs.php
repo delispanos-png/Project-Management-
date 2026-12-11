@@ -74,6 +74,24 @@ class Defs
         return Db::tkOursSql($t);
     }
 
+    /**
+     * Καμπανάκι = ό,τι ΕΚΚΡΕΜΕΙ, όχι ιστορικό (12/12/2026). Σβήνει (is_read=1):
+     *  - παλιότερες ΙΔΙΕΣ υπενθυμίσεις (ίδιος τύπος + ίδιος σύνδεσμος) — μένει μόνο η νεότερη,
+     *  - ειδοποιήσεις εργασιών που έκλεισαν (Ολοκληρώθηκε / Ακυρωμένο).
+     * Χωρίς αυτό: 1.509 αδιάβαστα, τα 798 διπλά — 99+ για πάντα, άρα κανείς δεν το κοιτά.
+     */
+    public static function notifTidy()
+    {
+        $dup = Capsule::update("UPDATE mod_cpm_notifications n JOIN mod_cpm_notifications m
+            ON m.admin_id = n.admin_id AND m.type = n.type AND m.url = n.url AND m.is_read = 0 AND m.id > n.id
+            SET n.is_read = 1 WHERE n.is_read = 0 AND n.url <> ''");
+        $closed = Capsule::update("UPDATE mod_cpm_notifications n
+            JOIN mod_cpm_tasks k ON n.url LIKE CONCAT('%#/task/', k.id)
+            JOIN mod_cpm_statuses s ON s.id = k.status_id
+            SET n.is_read = 1 WHERE n.is_read = 0 AND s.phase IN ('done', 'cancel')");
+        return ['dup' => $dup, 'closed' => $closed];
+    }
+
     /** Χαμένη κλήση = ΕΙΣΕΡΧΟΜΕΝΗ που δεν απαντήθηκε (όχι εξερχόμενη που δεν σήκωσαν). */
     public static function missedCallSql($c = '')
     {

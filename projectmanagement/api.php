@@ -3857,6 +3857,18 @@ function cnp_open_balances($cid = 0)
     return $out;
 }
 
+/** ΟΡΙΣΜΟΣ «οφειλή πελάτη» (12/12/2026): ΠΑΝΤΑ από cnp_open_balances (ανοιχτό ποσό ανά παραστατικό, όπως
+    Ανοιχτά υπόλοιπα / Αναστολές) — όχι SUM(total) των Unpaid (δεν βλέπει μερικές πληρωμές / Payment Pending).
+    @return array clientId => ['a' => ποσό, 'c' => παραστατικά] */
+function cnp_owed_map()
+{
+    static $m = null;
+    if ($m !== null) { return $m; }
+    $m = [];
+    foreach (cnp_open_balances() as $c => $b) { $m[(int) $c] = ['a' => (float) $b['open'], 'c' => count($b['invs'])]; }
+    return $m;
+}
+
 /** Γλώσσα επικοινωνίας πελάτη: ό,τι δηλώνει, αλλιώς από τη χώρα. */
 function cnp_client_lang($cl, $force = '')
 {
@@ -6259,7 +6271,9 @@ case 'myday':
         }
     } catch (\Throwable $e) { }
     $follows = [];
-    foreach (Capsule::table('mod_cpm_leads')->where('assignee', $adminId)->whereNotIn('stage', ['won', 'lost'])
+    foreach (Capsule::table('mod_cpm_leads')->where(function ($w) use ($adminId) {   // κάτοχος = ανάθεση, αλλιώς δημιουργός (όπως Nudge)
+            $w->where('assignee', $adminId)->orWhere(function ($x) use ($adminId) { $x->where(function ($y) { $y->whereNull('assignee')->orWhere('assignee', 0); })->where('created_by', $adminId); });
+        })->whereNotIn('stage', ['won', 'lost'])
         ->whereNotNull('next_action')->where('next_action', '<=', $today)->get() as $ld) {
         $follows[] = ['lead' => (int) $ld->id, 'who' => $ld->company ?: $ld->contact, 'phone' => $ld->phone, 'note' => $ld->next_note];
     }
@@ -6855,7 +6869,7 @@ case 'crm_overview':
     $stagesMeta = Db::leadStages();
     $all = [];
     foreach (Db::leads() as $l) {
-        if (!$FULL && (int) $l->assignee !== $adminId && (int) $l->created_by !== $adminId) {
+        if (!$FULL && !cnp_lead_mine($l, $adminId)) {   // ΟΡΙΣΜΟΣ κάτοχος lead = ανάθεση, αλλιώς δημιουργός
             continue;
         }
         $all[] = $l;
@@ -6888,7 +6902,7 @@ case 'crm_overview':
             'value' => $l->value !== null ? (float) $l->value : null];
         if (!$isClosed) {
             $bySource[$l->source ?: '—'] = ($bySource[$l->source ?: '—'] ?? 0) + 1;
-            $key7 = $l->assignee ?: 0;
+            $key7 = cnp_lead_owner($l);
             $byAssignee[$key7] = ($byAssignee[$key7] ?? 0) + 1;
             if ($l->next_action && $l->next_action < $today0) {
                 $overdue[] = $lead7;
@@ -6920,7 +6934,9 @@ case 'crm_overview':
     out(['pipe' => array_values($pipe),
         'openCount' => array_sum(array_map(function ($p) { return $p['closed'] ? 0 : $p['count']; }, $pipe)),
         'openValue' => array_sum(array_map(function ($p) { return $p['closed'] ? 0 : $p['value']; }, $pipe)),
-        'wonMonth' => $wonMonth, 'lostMonth' => $lostMonth,
+        /* ΟΡΙΣΜΟΣ «κερδισμένα» = ΑΠΟΔΕΚΤΕΣ ΠΡΟΣΦΟΡΕΣ (όπως Στόχοι / wonValueForMonth), όχι leads «won» */
+        'wonMonth' => (int) Capsule::table('mod_cpm_offers')->where('stage', 'accepted')->where('closed_at', '>=', $mStart)->count(),
+        'lostMonth' => $lostMonth,
         'winRate' => ($wonAll + $lostAll) > 0 ? round($wonAll / ($wonAll + $lostAll) * 100) : null,
         'wonValueMonth' => Db::wonValueForMonth(date('Y-m')), 'target' => $target9,
         'overdue' => array_slice($overdue, 0, 25), 'rotting' => array_slice($rotting, 0, 25),
@@ -8421,7 +8437,7 @@ case 'calls_report':                     // Η τηλεφωνική δραστη
         if ($cAns === 'yes') { $q->where('answered', 1)->where(function ($w) {
             $w->whereNull('handled')->orWhere('handled', '<>', 'ai'); }); }
         if ($cAns === 'ai')  { $q->where('handled', 'ai'); }
-        if ($cAns === 'no')  { $q->where('answered', 0); }
+        if ($cAns === 'no')  { $q->where('answered', 0)->where('direction', 'in'); }   // ΟΡΙΣΜΟΣ χαμένη = εισερχόμενη αναπάντητη
         /* «none» = δεν καταγράφηκε καθόλου — η ουρά δουλειάς του agent. */
         if ($cBill === 'none') { $q->whereNull('logged_at'); }
         elseif ($cBill)        { $q->where('bill_status', $cBill); }
@@ -8446,7 +8462,7 @@ case 'calls_report':                     // Η τηλεφωνική δραστη
     $agg = $base()->selectRaw(
         'COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk,'
         . " SUM(direction='in') inn, SUM(direction='out') outt,"
-        . ' SUM(answered=0) missed, SUM(logged_at IS NOT NULL) logged,'
+        . ' SUM(direction=\'in\' AND answered=0) missed, SUM(logged_at IS NOT NULL) logged,'
         . " SUM(handled='ai') ai, COALESCE(SUM(ai_seconds),0) aitalk,"
         . " COALESCE(SUM(CASE WHEN bill_status='billable' THEN talk_seconds ELSE 0 END),0) billable"
     )->first();
@@ -8459,7 +8475,7 @@ case 'calls_report':                     // Η τηλεφωνική δραστη
 
     $perAdmin = [];
     foreach ($base()->whereNotNull('admin_id')->groupBy('admin_id')
-        ->selectRaw('admin_id, COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk, SUM(answered=0) missed')
+        ->selectRaw('admin_id, COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk, SUM(direction=\'in\' AND answered=0) missed')
         ->get() as $a) {
         $perAdmin[] = ['id' => (int) $a->admin_id, 'name' => Db::adminName((int) $a->admin_id),
             'calls' => (int) $a->calls, 'talk' => (int) $a->talk, 'missed' => (int) $a->missed];
@@ -8546,7 +8562,7 @@ case 'calls_report':                     // Η τηλεφωνική δραστη
     $activeDays = [];
     foreach ($base()->selectRaw(
         'WEEKDAY(started_at) wd, HOUR(started_at) hh, DATE(started_at) dd,'
-        . ' COUNT(*) n, SUM(answered=0) miss, COALESCE(SUM(talk_seconds),0) talk')
+        . ' COUNT(*) n, SUM(direction=\'in\' AND answered=0) miss, COALESCE(SUM(talk_seconds),0) talk')
         ->groupBy(Capsule::raw('WEEKDAY(started_at), HOUR(started_at), DATE(started_at)'))
         ->get() as $h) {
         $wd = (int) $h->wd; $hh = (int) $h->hh;
@@ -8626,7 +8642,7 @@ case 'client_calls':                     // ΚΙΝΗΣΗ ΠΕΛΑΤΗ — για
         if ($ccAns === 'yes') { $q->where('answered', 1)->where(function ($w) {
             $w->whereNull('handled')->orWhere('handled', '<>', 'ai'); }); }
         if ($ccAns === 'ai')  { $q->where('handled', 'ai'); }
-        if ($ccAns === 'no')  { $q->where('answered', 0); }
+        if ($ccAns === 'no')  { $q->where('answered', 0)->where('direction', 'in'); }   // ΟΡΙΣΜΟΣ χαμένη = εισερχόμενη αναπάντητη
         if ($ccBill === 'none') { $q->whereNull('bill_status'); }
         elseif ($ccBill !== '') { $q->where('bill_status', $ccBill); }
         if ($ccMin > 0) { $q->where('talk_seconds', '>=', $ccMin * 60); }
@@ -8656,14 +8672,14 @@ case 'client_calls':                     // ΚΙΝΗΣΗ ΠΕΛΑΤΗ — για
 
     $ccAgg = $ccQ()->selectRaw(
         'COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk, COALESCE(SUM(ring_seconds),0) wait,'
-        . " SUM(direction='in') inn, SUM(direction='out') outt, SUM(answered=0) missed,"
+        . " SUM(direction='in') inn, SUM(direction='out') outt, SUM(direction='in' AND answered=0) missed,"
         . ' SUM(logged_at IS NOT NULL) logged,'
         . " COALESCE(SUM(CASE WHEN bill_status='billable' THEN talk_seconds ELSE 0 END),0) billable,"
         . ' MIN(started_at) first_at, MAX(started_at) last_at')->first();
 
     $ccAdmins = [];
     foreach ($ccQ()->whereNotNull('admin_id')->groupBy('admin_id')
-        ->selectRaw('admin_id, COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk, SUM(answered=0) missed')
+        ->selectRaw('admin_id, COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk, SUM(direction=\'in\' AND answered=0) missed')
         ->orderByRaw('talk DESC')->get() as $a) {
         $ccAdmins[] = ['id' => (int) $a->admin_id, 'name' => Db::adminName((int) $a->admin_id),
             'calls' => (int) $a->calls, 'talk' => (int) $a->talk, 'missed' => (int) $a->missed];
@@ -8673,7 +8689,7 @@ case 'client_calls':                     // ΚΙΝΗΣΗ ΠΕΛΑΤΗ — για
     $ccMonths = [];
     foreach ($ccQ()->groupBy(Capsule::raw("DATE_FORMAT(started_at,'%Y-%m')"))
         ->selectRaw("DATE_FORMAT(started_at,'%Y-%m') ym, COUNT(*) calls,"
-            . ' COALESCE(SUM(talk_seconds),0) talk, SUM(answered=0) missed')
+            . ' COALESCE(SUM(talk_seconds),0) talk, SUM(direction=\'in\' AND answered=0) missed')
         ->orderBy('ym')->get() as $m) {
         $ccMonths[] = ['ym' => $m->ym, 'calls' => (int) $m->calls,
             'talk' => (int) $m->talk, 'missed' => (int) $m->missed];
@@ -8746,7 +8762,7 @@ case 'call_drill':                       // «με ποιον μίλησε» / �
         /* Ο χειριστής → με ποιους μίλησε. */
         $dGrp = $dq()->groupBy(Capsule::raw('COALESCE(clientid,0), other_e164'))
             ->selectRaw('COALESCE(clientid,0) cid, other_e164, COUNT(*) calls,'
-                . ' COALESCE(SUM(talk_seconds),0) talk, SUM(answered=0) missed')
+                . ' COALESCE(SUM(talk_seconds),0) talk, SUM(direction=\'in\' AND answered=0) missed')
             ->orderByRaw('talk DESC')->limit(60)->get();
         $dBook = cnp_book_names(array_column($dGrp->all(), 'other_e164'));
         foreach ($dGrp as $g) {
@@ -8763,7 +8779,7 @@ case 'call_drill':                       // «με ποιον μίλησε» / �
     } else {
         /* Ο πελάτης → ποιος της ομάδας τον σήκωσε. */
         foreach ($dq()->groupBy('admin_id')
-            ->selectRaw('admin_id, COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk, SUM(answered=0) missed')
+            ->selectRaw('admin_id, COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk, SUM(direction=\'in\' AND answered=0) missed')
             ->orderByRaw('talk DESC')->get() as $g) {
             $dRows[] = ['id' => (int) $g->admin_id,
                 'name' => $g->admin_id ? Db::adminName((int) $g->admin_id) : 'δεν το σήκωσε κανείς',
@@ -8772,7 +8788,7 @@ case 'call_drill':                       // «με ποιον μίλησε» / �
     }
 
     $dAgg = $dq()->selectRaw('COUNT(*) calls, COALESCE(SUM(talk_seconds),0) talk,'
-        . " SUM(answered=0) missed, SUM(direction='in') inn, SUM(direction='out') outt")->first();
+        . " SUM(direction='in' AND answered=0) missed, SUM(direction='in') inn, SUM(direction='out') outt")->first();
     $dItems = [];
     $dRowsRaw = $dq()->orderBy('started_at', 'desc')->limit(120)->get();
     $dBookIt = cnp_book_names(array_column($dRowsRaw->all(), 'other_e164'));
@@ -8890,7 +8906,7 @@ case 'book_list':                        // Ο ΚΑΤΑΛΟΓΟΣ — η λίσ�
     if ($ids) {
         foreach (Capsule::table('mod_cpm_calls')->whereIn('book_id', $ids)
             ->groupBy('book_id')
-            ->selectRaw('book_id, COUNT(*) n, COALESCE(SUM(talk_seconds),0) t, SUM(answered=0) miss')
+            ->selectRaw('book_id, COUNT(*) n, COALESCE(SUM(talk_seconds),0) t, SUM(direction=\'in\' AND answered=0) miss')
             ->get() as $s2) {
             $stats[(int) $s2->book_id] = ['calls' => (int) $s2->n, 'talk' => (int) $s2->t,
                 'missed' => (int) $s2->miss];
@@ -8994,7 +9010,7 @@ case 'book_get':                         // Η ΚΑΡΤΕΛΑ
             'summary' => (string) $c->summary, 'bill' => (string) $c->bill_status];
     }
     $gAgg = Capsule::table('mod_cpm_calls')->where('book_id', $gId)
-        ->selectRaw('COUNT(*) n, COALESCE(SUM(talk_seconds),0) t, SUM(answered=0) miss')->first();
+        ->selectRaw('COUNT(*) n, COALESCE(SUM(talk_seconds),0) t, SUM(direction=\'in\' AND answered=0) miss')->first();
 
     out(['card' => [
             'id' => $gId, 'kind' => $g->kind, 'name' => Book::label((array) $g),
@@ -13493,8 +13509,9 @@ case 'client360':
     } catch (\Throwable $e) {
     }
     // 💶 Ανοιχτό υπόλοιπο: διαχειριστές=ποσό, χειριστές=ΝΑΙ/ΟΧΙ
-    $owedAmt = (float) Capsule::table('tblinvoices')->where('userid', $cid)->where('status', 'Unpaid')->sum('total');
-    $owedCnt = (int) Capsule::table('tblinvoices')->where('userid', $cid)->where('status', 'Unpaid')->count();
+    $owB = cnp_open_balances($cid)[$cid] ?? null;   // ΟΡΙΣΜΟΣ οφειλής = Ανοιχτά υπόλοιπα
+    $owedAmt = $owB ? (float) $owB['open'] : 0.0;
+    $owedCnt = $owB ? count($owB['invs']) : 0;
     // 👥 πρόσωπα επαφής + τηλέφωνο
     $phone9 = Capsule::table('tblclients')->where('id', $cid)->value('phonenumber');
     $people9 = [];
@@ -14912,8 +14929,7 @@ case 'ticket':
                     : null,
                 'openTickets' => (int) Capsule::table('tbltickets')->where('userid', $cl->id)
                     ->whereRaw(Defs::tkOpenSql('tbltickets'))->count(),
-                'unpaid' => (float) Capsule::table('tblinvoices')->where('userid', $cl->id)
-                    ->where('status', 'Unpaid')->sum('total'),
+                'unpaid' => (float) ((cnp_open_balances((int) $cl->id)[(int) $cl->id]['open']) ?? 0),   // ΟΡΙΣΜΟΣ οφειλής = Ανοιχτά υπόλοιπα
             ];
         }
     } elseif ($tk->email || $tk->name) {
@@ -15695,10 +15711,10 @@ case 'client_health':                   // ❤️ υγεία πελατών — 
         }
     } catch (\Throwable $e) {
     }
-    foreach (Capsule::table('tblinvoices')->where('status', 'Unpaid')
-        ->groupBy('userid')->get(['userid', Capsule::raw('SUM(total) s'), Capsule::raw('COUNT(*) c')]) as $u9) {
-        $stats[(int) $u9->userid]['owed'] = (float) $u9->s;
-        $stats[(int) $u9->userid]['owedCnt'] = (int) $u9->c;
+    foreach (cnp_owed_map() as $u9 => $ow9) {   // ΟΡΙΣΜΟΣ οφειλής = Ανοιχτά υπόλοιπα
+        if (!isset($stats[$u9])) { continue; }
+        $stats[$u9]['owed'] = $ow9['a'];
+        $stats[$u9]['owedCnt'] = $ow9['c'];
     }
     $outH = [];
     foreach ($stats as $cid9 => $x) {
@@ -22263,7 +22279,12 @@ case 'campaign_remove_lead':
 
 case 'crm_reports':                      // αναλυτικά reports πωλήσεων (διοίκηση)
     $sMeta = Db::leadStages();
-    $all = Capsule::table('mod_cpm_leads')->get(['stage', 'value', 'source', 'assignee', 'created_at', 'closed_at']);
+    $all = Capsule::table('mod_cpm_leads')->get(['stage', 'value', 'source', 'assignee', 'created_by', 'created_at', 'closed_at']);
+    /* ΟΡΙΣΜΟΣ (12/12/2026): ΑΞΙΑ πωλήσεων = αποδεκτές προσφορές (όπως Στόχοι/CRM κεφαλίδα)· τα leads δίνουν
+       μόνο το funnel / ποσοστό επιτυχίας. Πωλητής = κάτοχος (ανάθεση, αλλιώς δημιουργός). */
+    $accOff = Capsule::table('mod_cpm_offers as o')->leftJoin('tblquotes as q', 'q.id', '=', 'o.quoteid')
+        ->where('o.stage', 'accepted')->get(['o.amount', 'o.quoteid', 'q.total as qt', 'o.closed_at', 'o.assignee', 'o.created_by']);
+    $offVal = function ($o) { return $o->quoteid && $o->qt !== null ? (float) $o->qt : (float) ($o->amount ?? 0); };
     // funnel ανά στάδιο
     $funnel = [];
     foreach ($sMeta as $k => $m) { $funnel[$k] = ['key' => $k, 'label' => $m[0], 'color' => $m[1], 'count' => 0, 'value' => 0.0]; }
@@ -22282,10 +22303,21 @@ case 'crm_reports':                      // αναλυτικά reports πωλή�
         if (!isset($srcAgg[$src])) { $srcAgg[$src] = ['source' => $src, 'leads' => 0, 'won' => 0, 'value' => 0.0]; }
         $srcAgg[$src]['leads']++; if ($isWon) { $srcAgg[$src]['won']++; $srcAgg[$src]['value'] += $v; }
         // ανά πωλητή
-        $aid = (int) ($l->assignee ?? 0);
+        $aid = cnp_lead_owner($l);
         if ($aid) {
             if (!isset($selAgg[$aid])) { $selAgg[$aid] = ['admin' => $aid, 'leads' => 0, 'won' => 0, 'value' => 0.0]; }
             $selAgg[$aid]['leads']++; if ($isWon) { $selAgg[$aid]['won']++; $selAgg[$aid]['value'] += $v; }
+        }
+    }
+    /* αξία ανά πωλητή = αποδεκτές προσφορές του */
+    foreach ($selAgg as &$s) { $s['value'] = 0.0; } unset($s);
+    $wonVal = 0.0;
+    foreach ($accOff as $o) {
+        $v = $offVal($o); $wonVal += $v;
+        $ow = (int) ($o->assignee ?: $o->created_by);
+        if ($ow) {
+            if (!isset($selAgg[$ow])) { $selAgg[$ow] = ['admin' => $ow, 'leads' => 0, 'won' => 0, 'value' => 0.0]; }
+            $selAgg[$ow]['value'] += $v;
         }
     }
     foreach ($srcAgg as &$s) { $s['conv'] = $s['leads'] > 0 ? round($s['won'] / $s['leads'] * 100) : 0; $s['value'] = round($s['value'], 2); } unset($s);
@@ -22295,14 +22327,14 @@ case 'crm_reports':                      // αναλυτικά reports πωλή�
     // τάση 6 μηνών (won ανά μήνα κλεισίματος)
     $months = [];
     for ($i = 5; $i >= 0; $i--) { $ym = date('Y-m', strtotime("first day of -$i month")); $months[$ym] = ['ym' => $ym, 'won' => 0, 'value' => 0.0]; }
-    foreach ($all as $l) {
-        if ($l->stage === 'won' && $l->closed_at) { $ym = substr($l->closed_at, 0, 7); if (isset($months[$ym])) { $months[$ym]['won']++; $months[$ym]['value'] += (float) $l->value; } }
+    foreach ($accOff as $o) {   // κερδισμένα ανά μήνα = αποδεκτές προσφορές
+        if ($o->closed_at) { $ym = substr($o->closed_at, 0, 7); if (isset($months[$ym])) { $months[$ym]['won']++; $months[$ym]['value'] += $offVal($o); } }
     }
     foreach ($months as &$m) { $m['value'] = round($m['value'], 2); } unset($m);
     out([
         'funnel' => array_values($funnel),
         'winRate' => ($wonN + $lostN) > 0 ? round($wonN / ($wonN + $lostN) * 100) : null,
-        'won' => $wonN, 'lost' => $lostN, 'open' => $openN,
+        'won' => count($accOff), 'wonLeads' => $wonN, 'lost' => $lostN, 'open' => $openN,
         'wonValue' => round($wonVal, 2), 'pipeline' => round($pipeline, 2),
         'avgCloseDays' => count($closeDays) ? round(array_sum($closeDays) / count($closeDays), 1) : null,
         'bySource' => array_values($srcAgg), 'bySeller' => $selAgg, 'byMonth' => array_values($months),
@@ -23151,10 +23183,8 @@ case 'clients':                           // πλήρης λίστα πελατ�
                  ->select('userid', Capsule::raw('count(*) c'))->groupBy('userid')->get() as $r) { $tk[(int) $r->userid] = (int) $r->c; }
         foreach (Capsule::table('mod_cpm_projects')->whereIn('clientid', $ids)
                  ->select('clientid', Capsule::raw('count(*) c'))->groupBy('clientid')->get() as $r) { $pj[(int) $r->clientid] = (int) $r->c; }
-        foreach (Capsule::table('tblinvoices')->whereIn('userid', $ids)->where('status', 'Unpaid')
-                 ->select('userid', Capsule::raw('sum(total) t'), Capsule::raw('count(*) c'))->groupBy('userid')->get() as $r) {
-            $owed[(int) $r->userid] = ['a' => (float) $r->t, 'c' => (int) $r->c];
-        }
+        $owM = cnp_owed_map();   // ΟΡΙΣΜΟΣ οφειλής = Ανοιχτά υπόλοιπα
+        foreach ($ids as $idO) { if (isset($owM[(int) $idO])) { $owed[(int) $idO] = $owM[(int) $idO]; } }
         foreach (Capsule::table('tblcustomfieldsvalues')->where('fieldid', 1)->whereIn('relid', $ids)->get(['relid', 'value']) as $r) { $afm[(int) $r->relid] = (string) $r->value; }
         foreach (Capsule::table('tblcustomfieldsvalues')->where('fieldid', 82)->whereIn('relid', $ids)->get(['relid', 'value']) as $r) { $doy[(int) $r->relid] = (string) $r->value; }
     }

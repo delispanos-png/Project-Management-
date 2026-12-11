@@ -344,9 +344,12 @@ class Pbx3cxReport
             if (($row['client_match'] ?? null) === 'anon') {
                 $row['clientid'] = null;
             } else {
-                [$cid, $how] = Pbx3cxCdr::matchClient($row['other_e164']);
-                $row['clientid']     = $cid;
-                $row['client_match'] = $how;
+                /* ΜΟΝΟ ο τηλεφωνικός κατάλογος (12/12/2026) — ίδιο με Book::reindexCalls / Cdr */
+                require_once __DIR__ . '/../Book.php';
+                $bkR = $row['other_e164'] ? \WHMCS\Module\Addon\CloudonProjects\Book::resolve($row['other_e164']) : null;
+                $row['clientid']     = $bkR['clientid'] ?? null;
+                $row['book_id']      = $bkR['id'] ?? null;
+                $row['client_match'] = $bkR ? ($bkR['clientid'] ? 'book' : 'bookname') : 'none';
             }
 
             $exists = Capsule::table('mod_cpm_calls')->where('history_id', $hist)->first();

@@ -144,8 +144,12 @@ class Pbx3cxCdr
         $other = $dir === 'in' ? $fromNo : ($dir === 'out' ? $toNo : '');
         $e164 = self::e164($other);
 
-        /* Ταύτιση πελάτη — ίδια σειρά βεβαιότητας με τον σχεδιασμό. */
-        [$clientId, $how] = $e164 !== '' ? self::matchClient($e164) : [null, null];
+        /* Ταύτιση: ΜΟΝΟ ο τηλεφωνικός κατάλογος (12/12/2026) — ίδιο με Book::reindexCalls. Πριν, κάθε συγχρονισμός
+           ξανάγραφε την ταύτιση από tblclients/επαφές και «έσβηνε» τον κατάλογο (1.662 κλήσεις χωρίς πελάτη). */
+        require_once __DIR__ . '/../Book.php';
+        $bk = $e164 !== '' ? \WHMCS\Module\Addon\CloudonProjects\Book::resolve($e164) : null;
+        $clientId = $bk['clientid'] ?? null;
+        $how = $e164 === '' ? null : ($bk ? ($bk['clientid'] ? 'book' : 'bookname') : 'none');
 
         $answered = self::dt($f['time-answered']);
         $started = self::dt($f['time-start']);
@@ -171,6 +175,7 @@ class Pbx3cxCdr
             'other_e164' => $e164 ?: null,
             'admin_id' => $adminId,
             'clientid' => $clientId,
+            'book_id' => $bk['id'] ?? null,
             'client_match' => $how,
             'pbx_cost' => is_numeric(trim($f['bill-cost'])) ? (float) $f['bill-cost'] : null,
             'raw' => mb_substr($line, 0, 4000),

@@ -61,6 +61,11 @@ if ($dry) {
 
 $log('Τέλος.');
 
+/* 🔔 Καμπανάκι: διπλές υπενθυμίσεις + ειδοποιήσεις κλειστών εργασιών → διαβασμένες (Defs::notifTidy) */
+if (!$dry) {
+    try { $log('Καμπανάκι καθάρισμα: ' . json_encode(\WHMCS\Module\Addon\CloudonProjects\Defs::notifTidy())); } catch (\Throwable $e) { $log('notifTidy: ' . $e->getMessage()); }
+}
+
 /* 🌅 Πρωινό ατομικό πλάνο: top-3 tickets ανά χειριστή (καμπανάκι + email) */
 try {
     $now = time();

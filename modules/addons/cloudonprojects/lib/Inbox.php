@@ -248,7 +248,19 @@ class Inbox
         try {
             $q = Capsule::table(self::T)->where('admin_id', (int) $adminId)->whereNull('read_at');
             if ($taskId !== null) { $q->where('task_id', (int) $taskId); }
-            return $q->update(['read_at' => date('Y-m-d H:i:s')]);
+            $n = $q->update(['read_at' => date('Y-m-d H:i:s')]);
+            /* ΕΝΑΣ ορισμός «διαβασμένο» (12/12/2026): ό,τι διάβασες στα Εισερχόμενα / άνοιξες ως εργασία σβήνει
+               και από το καμπανάκι — αλλιώς 99+ για πάντα (8 άνθρωποι στα 200) για πράγματα ήδη ιδωμένα. */
+            $nq = Capsule::table('mod_cpm_notifications')->where('admin_id', (int) $adminId)->where('is_read', 0);
+            if ($taskId !== null) {
+                $nq->where(function ($w) use ($taskId) {
+                    $w->where('url', 'like', '%#/task/' . (int) $taskId)->orWhere('url', 'like', '%#/task/' . (int) $taskId . '?%');
+                });
+            } else {
+                $nq->where('url', 'like', '%#/task/%');
+            }
+            $nq->update(['is_read' => 1]);
+            return $n;
         } catch (\Throwable $e) {
             return 0;
         }
