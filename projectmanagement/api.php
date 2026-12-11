@@ -19654,7 +19654,10 @@ case 'standup':                         // 🏃 Standup dashboard — απασχ
     })->all();
     $tkClosedRows = Capsule::table('tbltickets')->where('status', 'Closed')
         ->whereBetween('lastreply', [$ps . ' 00:00:00', $pe . ' 23:59:59'])
-        ->when(!$FULL, function ($q) use ($adminId) { $q->where('flag', $adminId); })
+        ->when(!$FULL, function ($q) use ($adminId) { // κλειστό «δικό μου» = το κράτησα (εργασία μου) ή απάντησα στον πελάτη
+            $q->where(function ($w) use ($adminId) { $w->where('flag', $adminId) // defs: ok (κλειστά: δεν υπάρχει ανοιχτή εργασία)
+                ->orWhereExists(function ($e) use ($adminId) { $e->select(Capsule::raw(1))->from('mod_cpm_tasks as k')
+                    ->whereColumn('k.ticketid', 'tbltickets.id')->whereRaw(Defs::holderSql('k') . ' = ?', [$adminId]); }); }); })
         ->orderByDesc('lastreply')->get(['id', 'tid', 'title', 'lastreply']);
     $tkClosedP = count($tkClosedRows);
     $drill['ticketsClosed'] = $tkClosedRows->map(function ($t) {
