@@ -268,7 +268,7 @@ R.tkstats = async function () {
   };
   const median = a => { if (!a.length) { return null; } const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const fmtH = h => h === null ? '—' : h < 1 ? Math.round(h * 60) + '΄' : h < 48 ? (Math.round(h * 10) / 10).toString().replace('.', ',') + ' ώρ.' : Math.round(h / 24) + ' ημ.';
-  const stPill = s => { const col = {Open: '#0090dd', 'In Progress': '#7b5cd6', 'Customer-Reply': '#c2701a', Answered: '#6b7a90', Resolved: '#16a26a', Closed: '#8595ac'}[s] || '#8595ac';
+  const tkStPill = s => { const col = {Open: '#0090dd', 'In Progress': '#7b5cd6', 'Customer-Reply': '#c2701a', Answered: '#6b7a90', Resolved: '#16a26a', Closed: '#8595ac'}[s] || '#8595ac';
     return `<span class="tks-pill" style="background:${col}1f;color:${col}">${esc({Open: 'Νέο', 'In Progress': 'Σε εξέλιξη', 'Customer-Reply': 'Απάντησε πελάτης', Answered: 'Περιμένει πελάτη', Resolved: 'Ολοκληρώθηκε', Closed: 'Κλειστό'}[s] || s)}</span>`; };
 
   /* ═══ 🎯 ΤΙ ΝΑ ΓΙΝΕΙ ΤΩΡΑ (11/12/2026) ═══
@@ -453,7 +453,7 @@ R.tkstats = async function () {
     return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Ρυθμός ανά ${byMonth ? 'μήνα' : 'εβδομάδα'}">${bins.map((v, i) =>
       `<rect x="${(i * bw + 0.6).toFixed(1)}" y="${v ? (H - 2 - (H - 4) * v / mx).toFixed(1) : H - 2}" width="${Math.max(1.2, bw - 1.2).toFixed(1)}" height="${v ? ((H - 4) * v / mx + 2).toFixed(1) : 2}" rx="1.5" fill="${v ? TKS_NEW : 'var(--line)'}"><title>${byMonth ? 'μήνας' : 'εβδομάδα'} ${i + 1}: ${v} tickets</title></rect>`).join('')}</svg>`;
   };
-  const tRow = r => `<div class="tkp-t" data-tko="${r.id}" title="Άνοιγμα ticket #${esc(r.tid)}"><span class="mut">${r.d.slice(8, 10)}/${r.d.slice(5, 7)}</span><span class="mut">#${esc(r.tid)}</span><span class="tt">${esc(r.title)}</span><span>${stPill(r.status)}</span></div>`;
+  const tRow = r => `<div class="tkp-t" data-tko="${r.id}" title="Άνοιγμα ticket #${esc(r.tid)}"><span class="mut">${r.d.slice(8, 10)}/${r.d.slice(5, 7)}</span><span class="mut">#${esc(r.tid)}</span><span class="tt">${esc(r.title)}</span><span>${tkStPill(r.status)}</span></div>`;
   const pressureHtml = (list, nd) => {
     const A = clientAgg(list, nd), cls = A.list;
     if (!cls.length) { return `<div class="card"><div class="empty" style="padding:36px">Κανένα ticket με αυτά τα φίλτρα — βγάλε κάποια επιλογή ή άλλαξε περίοδο.</div></div>`; }
@@ -603,7 +603,7 @@ R.tkstats = async function () {
             <td>${esc(r.client)}</td>
             <td class="hm">${esc(themeOf(r))}${r.cause ? ` <span class="mut">· ${esc(r.cause)}</span>` : ''}</td>
             <td class="hm">${esc(TKS_CH[r.ch] || r.ch)}</td>
-            <td>${stPill(r.status)}${r.taskSt ? ` <span class="mut" style="font-size:11px">${esc(r.taskSt)}</span>` : ''}</td>
+            <td>${tkStPill(r.status)}${r.taskSt ? ` <span class="mut" style="font-size:11px">${esc(r.taskSt)}</span>` : ''}</td>
             <td class="hm">${r.firstH === null ? '<span class="mut">—</span>' : fmtH(r.firstH)}</td></tr>`).join('')}
           </tbody></table></div>
           ${list.length > 60 + f.more ? `<button class="btn btn-o btn-sm" id="tksMore" style="margin-top:10px">+${Math.min(100, list.length - 60 - f.more)} ακόμη</button>` : ''}`
@@ -776,7 +776,7 @@ R.desk = async function () {
   const ini = nm => { const p = String(nm || '?').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean); return ((p[0] || '?')[0] + (p[1] ? p[1][0] : (p[0] || '')[1] || '')).toUpperCase(); };
   const dd = d => d ? ['Κυρ', 'Δευ', 'Τρι', 'Τετ', 'Πεμ', 'Παρ', 'Σαβ'][new Date(d + 'T12:00').getDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7) : '—';
   const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ς/g, 'σ');
-  const today = () => new Date().toISOString().slice(0, 10);
+  const todayIso = () => new Date().toISOString().slice(0, 10);
 
   const load = async () => {
     cnpSkel(c, '<div class="skel" style="height:80px;margin-bottom:14px"></div><div class="skel" style="height:520px"></div>');
@@ -821,9 +821,9 @@ R.desk = async function () {
   const LV = {1: ['l1', '⚡ Κρίσιμο'], 2: ['l2', '▲ Υψηλό'], 3: ['', 'Κανονικό'], 4: ['l4', '🗄 Παλιό']};
   const card = (x, where) => {
     const t = tri(x), L = lvl(x), pl = plan[x.task];
-    const late = x.due && x.due < today();
+    const late = x.due && x.due < todayIso();
     const sugB = where === 'desk' && t && t.sug ? `<span class="dk-b sug" title="${esc((t.cands && t.cands[0] && t.cands[0].id === t.sug) ? t.cands[0].why : (t.whyWho || ''))}">★ ${esc((t.sugName || '').split(' ')[0])} · ${dd(t.sugDue)}</span>` : '';
-    const dueB = pl && pl.to ? `<input type="date" class="dk-due" data-pdue="${x.task}" value="${esc(pl.due || '')}" min="${today()}" title="Παράδοση στον πελάτη">`
+    const dueB = pl && pl.to ? `<input type="date" class="dk-due" data-pdue="${x.task}" value="${esc(pl.due || '')}" min="${todayIso()}" title="Παράδοση στον πελάτη">`
       : (x.due ? `<span class="dk-b ${late ? 'late' : 'due'}">📅 ${dd(x.due)}${late ? ' · εκπρόθ.' : ''}</span>` : '');
     const why = t ? t.why.slice().sort((a, b) => b.p - a.p).slice(0, 3).map(w => '• ' + w.t).join('\n') : '';
     return `<div class="dk-card k-${x.kind || 'n'}${pl ? ' draft' : ''}" draggable="true" data-tk="${x.task}" title="${esc(why)}">
