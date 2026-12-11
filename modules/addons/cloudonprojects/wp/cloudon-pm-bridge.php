@@ -35,10 +35,14 @@ function cloudon_pm_auth(WP_REST_Request $r)
 
 function cloudon_pm_files($parentId)
 {
-    $out = [];
-    foreach (get_children(['post_parent' => (int) $parentId, 'post_type' => 'attachment', 'numberposts' => 20]) as $a) {
+    $out = []; $seen = [];
+    foreach (get_children(['post_parent' => (int) $parentId, 'post_type' => 'attachment', 'numberposts' => 20, 'orderby' => 'ID', 'order' => 'ASC']) as $a) {
         $path = get_attached_file($a->ID);
         if (!$path || !is_readable($path)) { continue; }
+        /* Το Awesome Support γράφει ΔΥΟ εγγραφές συνημμένου για το ίδιο αρχείο σε κάθε νέο ticket
+           (από Νοέμβριο 2026) — στέλνουμε το αρχείο μία φορά (11/12/2026). */
+        if (isset($seen[$path])) { continue; }
+        $seen[$path] = 1;
         $size = filesize($path);
         $row = ['id' => $a->ID, 'name' => basename($path), 'mime' => $a->post_mime_type, 'size' => $size];
         if ($size <= CLOUDON_PM_MAX_FILE) { $row['b64'] = base64_encode(file_get_contents($path)); }
