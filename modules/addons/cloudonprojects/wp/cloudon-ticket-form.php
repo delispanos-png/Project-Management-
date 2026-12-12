@@ -424,11 +424,12 @@ add_action('wp_footer', function () {
    Ο κωδικός σύνδεσης ΠΟΤΕ μέσα στο αίτημα· μόνο το ID. */
 const CLOUDON_TF_REMOTE_URL = 'https://remote.cloudon.gr/download/CloudOn-Remote.exe';
 
-add_action('wpas_submission_form_inside_before_submit', function () {
+function cloudon_tf_remote_html()
+{
     $el = cloudon_tf_el();
     $ico = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
          . '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>';
-    echo '<div class="cl-tf-remote">'
+    return '<div class="cl-tf-remote">'
        . '<div class="cl-tf-remote-ico">' . $ico . '</div>'
        . '<div class="cl-tf-remote-body">'
        . '<b>' . esc_html($el ? 'Απομακρυσμένη βοήθεια' : 'Remote assistance') . '</b>'
@@ -443,7 +444,41 @@ add_action('wpas_submission_form_inside_before_submit', function () {
        . '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>'
        . esc_html($el ? 'Λήψη για Windows' : 'Download for Windows') . '</a>'
        . '</div>';
-}, 99); // μετά τα πεδία & τα συνημμένα (AS: 10), ακριβώς πάνω από την Υποβολή
+}
+
+/* ───────────── Αίτημα με email (ticket@cloudon.gr) — 11/12/2026, απόφαση χρήστη ─────────────
+   Το ticket@ το διαβάζει το PM κάθε 2΄ (MailTickets): νέο email = νέο αίτημα. «Ticket #123456» /
+   «Αίτημα #123456» στο θέμα = συμπλήρωση σε υπάρχον. Επιβεβαίωση φεύγει μόνο σε δηλωμένα email. */
+const CLOUDON_TF_MAIL = 'ticket@cloudon.gr';
+
+function cloudon_tf_mail_html()
+{
+    $el = cloudon_tf_el();
+    $ico = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+         . '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m3 6 9 7 9-7"/></svg>';
+    $mail = '<b class="cl-tf-mail-addr">' . esc_html(CLOUDON_TF_MAIL) . '</b>';
+    return '<div class="cl-tf-remote cl-tf-mail">'
+       . '<div class="cl-tf-remote-ico">' . $ico . '</div>'
+       . '<div class="cl-tf-remote-body">'
+       . '<b>' . esc_html($el ? 'Προτιμάτε email;' : 'Prefer email?') . '</b>'
+       . '<p>' . ($el
+            ? 'Στείλτε email στο ' . $mail . ': στο θέμα το πρόβλημα με λίγα λόγια, στο κείμενο τι συμβαίνει (και στιγμιότυπα, αν έχετε). Γίνεται αυτόματα αίτημα σε λίγα λεπτά.'
+            : 'Email ' . $mail . ': the problem in a few words as the subject, the details in the message (plus screenshots, if any). It becomes a request automatically within minutes.') . '</p>'
+       . '<p class="cl-tf-remote-tip">' . esc_html($el
+            ? 'Στείλτε από το email που έχετε δηλώσει σε εμάς για να πάρετε αμέσως τον αριθμό του αιτήματος. Συμπλήρωση σε υπάρχον αίτημα: γράψτε στο θέμα π.χ. «Αίτημα #123456».'
+            : 'Send from the email address registered with us to get your request number right away. To add to an existing request, put e.g. “Ticket #123456” in the subject.') . '</p>'
+       . '</div>'
+       . '<a class="cl-tf-remote-btn" href="mailto:' . esc_attr(CLOUDON_TF_MAIL) . '">'
+       . '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>'
+       . esc_html($el ? 'Στείλτε email' : 'Send an email') . '</a>'
+       . '</div>';
+}
+
+/* Τα δύο πλαίσια (RustDesk + email) ΔΙΠΛΑ-ΔΙΠΛΑ (11/12/2026): ο πελάτης τα βλέπει χωρίς να κατέβει πολύ.
+   Κάτω από τα πεδία & τα συνημμένα (AS: 10), ακριβώς πάνω από την Υποβολή. */
+add_action('wpas_submission_form_inside_before_submit', function () {
+    echo '<div class="cl-tf-help">' . cloudon_tf_remote_html() . cloudon_tf_mail_html() . '</div>';
+}, 99);
 
 add_action('wp_head', function () {
     if (!cloudon_tf_on_form_page()) { return; }
@@ -458,6 +493,11 @@ add_action('wp_head', function () {
        . '.cl-tf-remote-btn{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;padding:11px 18px;border-radius:999px;font-weight:700;font-size:14px;'
        . 'text-decoration:none!important;color:var(--c-brand,#2E9BFF)!important;background:var(--c-surface,#fff);border:1.5px solid var(--c-brand,#2E9BFF);transition:.15s}'
        . '.cl-tf-remote-btn:hover{background:var(--c-brand,#2E9BFF);color:#fff!important}'
+       . '.cl-tf-mail-addr{display:inline!important;font-size:inherit!important;margin:0!important;color:var(--c-brand,#2E9BFF)!important;user-select:all}'
+       . '.cl-tf-help{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:4px 0 24px;align-items:stretch}'
+       . '.cl-tf-help .cl-tf-remote{margin:0;grid-template-columns:auto 1fr;align-items:start;grid-template-rows:1fr auto}'
+       . '.cl-tf-help .cl-tf-remote-btn{grid-column:1/-1;justify-content:center;margin-top:4px}'
+       . '@media (max-width:900px){.cl-tf-help{grid-template-columns:1fr}}'
        . '@media (max-width:760px){.cl-tf-remote{grid-template-columns:auto 1fr}.cl-tf-remote-btn{grid-column:1/-1;justify-content:center}}'
        . '</style>';
 }, 99);

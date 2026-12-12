@@ -2378,6 +2378,7 @@ class Db
         $data['updated_at'] = $now;
         if ($id) {
             Capsule::table('mod_cpm_tasks')->where('id', (int) $id)->update($data);
+            if (array_key_exists('assignee', $data)) { self::syncTicketFlag((int) $id); }
             return (int) $id;
         }
         $data['created_at'] = $now;
@@ -2409,7 +2410,108 @@ class Db
             $data['status_id'] = (int) Capsule::table('mod_cpm_statuses')
                 ->orderBy('sort')->orderBy('id')->value('id');
         }
-        return (int) Capsule::table('mod_cpm_tasks')->insertGetId($data);
+        $newId = (int) Capsule::table('mod_cpm_tasks')->insertGetId($data);
+        if (!empty($data['assignee']) && !empty($data['ticketid'])) { self::syncTicketFlag($newId); }
+        return $newId;
+    }
+
+    /**
+     * ΚΑΝΑΛΙ ticket (11/12/2026): από πού ήρθε — mail (ticket@, MailTickets), ai (AI ρεσεψιόν 3CX),
+     * web (φόρμα WordPress ή περιοχή πελάτη WHMCS), phone (καταχώρηση κλήσης από συνάδελφο), team (άνοιξε συνάδελφος/σύστημα).
+     * @return array [ticket id => κανάλι]
+     */
+    public static function ticketChannels(array $ids)
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (!$ids) { return []; }
+        $sch = Capsule::schema();
+        $set = function ($tbl, $col, $where = null) use ($ids, $sch) {
+            if (!$sch->hasTable($tbl)) { return []; }
+            $q = Capsule::table($tbl)->whereIn($col, $ids);
+            if ($where) { $where($q); }
+            return array_flip(array_map('intval', $q->pluck($col)->all()));
+        };
+        $manual = $sch->hasTable('mod_cpm_ticket_channel')     // ticket που πέρασε συνάδελφος εκ μέρους του πελάτη
+            ? Capsule::table('mod_cpm_ticket_channel')->whereIn('ticket_id', $ids)->pluck('ch', 'ticket_id')->all() : [];
+        $ai = $set('mod_cpm_ai_calls', 'ticket_id');
+        $mail = $set('mod_cpm_mail_import', 'ticket_id', function ($q) { $q->where('status', 'ticket'); });
+        $wp = $set('mod_cpm_wp_tickets', 'ticket_id');
+        $out = [];
+        foreach (Capsule::table('tbltickets')->whereIn('id', $ids)->get(['id', 'title', 'admin', 'ipaddress',
+                     Capsule::raw('LEFT(message, 40) AS msg')]) as $t) {
+            $id = (int) $t->id;
+            if (isset($manual[$id])) { $out[$id] = $manual[$id] === 'other' ? 'team' : $manual[$id]; }
+            elseif (isset($ai[$id]) || preg_match('/^(Ρεσεψιόν:|Αίτημα από ρεσεψιόν)/u', (string) $t->title)) { $out[$id] = 'ai'; }
+            elseif (isset($mail[$id])) { $out[$id] = 'mail'; }
+            elseif (isset($wp[$id])) { $out[$id] = 'web'; }
+            elseif ((string) $t->admin === '' && (string) $t->ipaddress !== '') { $out[$id] = 'web'; }
+            elseif (mb_strpos((string) $t->msg, 'Τηλεφωνική επικοινωνία') === 0) { $out[$id] = 'phone'; }
+            else { $out[$id] = 'team'; }
+        }
+        return $out;
+    }
+
+    /** Καταγράφει κανάλι + ποιος πέρασε ticket εκ μέρους του πελάτη. */
+    public static function ticketChannelSet($ticketId, $ch, $byAdmin)
+    {
+        $sch = Capsule::schema();
+        if (!$sch->hasTable('mod_cpm_ticket_channel')) {
+            $sch->create('mod_cpm_ticket_channel', function ($t) {
+                $t->unsignedInteger('ticket_id')->primary();
+                $t->string('ch', 10);
+                $t->unsignedInteger('by_admin')->nullable();
+                $t->dateTime('created_at');
+            });
+        }
+        Capsule::table('mod_cpm_ticket_channel')->updateOrInsert(['ticket_id' => (int) $ticketId],
+            ['ch' => (string) $ch, 'by_admin' => (int) $byAdmin ?: null, 'created_at' => date('Y-m-d H:i:s')]);
+    }
+
+    /** Ποιος συνάδελφος πέρασε το ticket εκ μέρους του πελάτη (ή null). */
+    public static function ticketChannelBy($ticketId)
+    {
+        if (!Capsule::schema()->hasTable('mod_cpm_ticket_channel')) { return null; }
+        $id = (int) Capsule::table('mod_cpm_ticket_channel')->where('ticket_id', (int) $ticketId)->value('by_admin');
+        return $id ? self::adminName($id) : null;
+    }
+
+    /** Οι υπεύθυνοι tickets — οι ΜΟΝΟΙ που απαντούν στον πελάτη (ρύθμιση ticket_managers). */
+    public static function ticketManagers()
+    {
+        static $ids = null;
+        if ($ids === null) {
+            $raw = Capsule::table('tbladdonmodules')->where('module', 'cloudonprojects')->where('setting', 'ticket_managers')->value('value');
+            $ids = array_values(array_filter(array_map('intval', preg_split('/[,\s]+/', (string) ($raw ?? '2,3,10,20')))));
+        }
+        return $ids;
+    }
+
+    /**
+     * ΔΥΟ ΡΟΛΟΙ (11/12/2026, Παναγιώτης): ανάθεση ticket = ΠΟΙΟΣ ΑΠΑΝΤΑ ΣΤΟΝ ΠΕΛΑΤΗ (μόνο αυτός),
+     * υπεύθυνος εργασίας = ποιος το κάνει τεχνικά. Συνήθως είναι ο ίδιος, γι' αυτό:
+     * όταν το ticket δεν έχει χειριστή και ο υπεύθυνος της εργασίας είναι από όσους απαντούν
+     * σε πελάτες, γίνεται και χειριστής του ticket. ΔΕΝ αλλάζει ποτέ χειριστή που υπάρχει ήδη —
+     * αυτός αλλάζει μόνο ρητά, από το «ανάθεση» του ticket. Απευθείας στη βάση: όχι email
+     * ανάθεσης από το WHMCS, όχι ξανά το hook TicketFlagged. Μόνο ανοιχτά tickets.
+     */
+    public static function syncTicketFlag($taskId)
+    {
+        try {
+            $t = Capsule::table('mod_cpm_tasks')->where('id', (int) $taskId)->first(['ticketid', 'assignee']);
+            if (!$t || !(int) $t->ticketid || !in_array((int) $t->assignee, self::ticketManagers(), true)) { return; }
+            Capsule::table('tbltickets')->where('id', (int) $t->ticketid)->where('status', '<>', 'Closed')
+                ->where(function ($w) { $w->whereNull('flag')->orWhere('flag', 0); })
+                ->update(['flag' => (int) $t->assignee]);
+        } catch (\Throwable $e) { /* η ανάθεση του ticket δεν χαλάει την αποθήκευση της εργασίας */ }
+    }
+
+    /** Δίχτυ (pulse): ό,τι κάνει η syncTicketFlag, για εργασίες που άλλαξαν χωρίς saveTask. */
+    public static function fillTicketFlags()
+    {
+        return Capsule::table('tbltickets as t')->join('mod_cpm_tasks as k', 'k.ticketid', '=', 't.id')
+            ->where('t.status', '<>', 'Closed')->where(function ($w) { $w->whereNull('t.flag')->orWhere('t.flag', 0); })
+            ->whereIn('k.assignee', self::ticketManagers())
+            ->update(['t.flag' => Capsule::raw('k.assignee')]);
     }
 
     /** Tasks of a project grouped by status_id (for the board). */

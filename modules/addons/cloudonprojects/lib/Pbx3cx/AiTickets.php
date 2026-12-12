@@ -147,20 +147,29 @@ class AiTickets
     private static function openTicket(array $r, array $d, $text, $sum)
     {
         $when = date('d/m/Y H:i', strtotime((string) $r['StartTime']));
-        $who = $d['name'] !== '' ? $d['name'] . ' (' . $d['e164'] . ')' : ($d['e164'] ?: 'ανώνυμος');
-        /* ΜΟΝΟ η σύνοψη της AI (απόφαση 20/09/2026): η ηχογράφηση δεν προσθέτει
-           τίποτα και η πλήρης απομαγνητοφώνηση υπάρχει στην κάρτα «AI ρεσεψιόν».
-           Χωρίς σύνοψη, μπαίνει το κείμενο ως εφεδρεία. */
-        /* Απόφαση 20/09: ΜΟΝΟ η παράγραφος «Summary» — όχι τα «Notes» και «Action Items»
-           του 3CX (επαναλαμβάνουν το ωράριο και περιγράφουν το προφανές). */
+        $f = self::fields($text);
+        /* ΑΛΛΑΓΗ 11/12/2026 (Παναγιώτης: «αυτό που είπε ο πελάτης δεν μεταφέρεται στο ticket»):
+           τίτλος με όνομα/επιχείρηση/θέμα, τα στοιχεία που έδωσε, η σύνοψη ΚΑΙ ολόκληρη η συνομιλία.
+           (Πριν: μόνο η σύνοψη, απόφαση 20/09, και τίτλος με το τηλέφωνο.) */
+        $person = $d['name'] !== '' ? $d['name'] : trim($f['name'] . ($f['business'] !== '' ? ' (' . $f['business'] . ')' : ''));
+        $who = ($person !== '' ? $person . ' · ' : '') . ($d['e164'] ?: 'απόκρυψη αριθμού');
         $core = self::summaryOnly($sum);
-        $body = "Αίτημα από την AI ρεσεψιόν.\n"
-            . "Κλήση: " . $when . " από " . $who . "\n\n"
-            . ($core !== '' ? $core : "Απομαγνητοφώνηση:\n" . $text) . "\n";
-        $params = ['deptid' => self::DEPT, 'subject' => 'Αίτημα από ρεσεψιόν: ' . ($d['name'] !== '' ? $d['name'] : $d['e164']),
+        $lines = [];
+        if ($f['name'] !== '') { $lines[] = '• Όνομα: ' . $f['name']; }
+        if ($f['business'] !== '') { $lines[] = '• Επιχείρηση: ' . $f['business']; }
+        $lines[] = '• Τηλέφωνο: ' . ($f['phone'] !== '' ? $f['phone'] . ($d['e164'] !== '' && substr(preg_replace('/\D/', '', $d['e164']), -9) !== substr(preg_replace('/\D/', '', $f['phone']), -9) ? ' (καλούσε από ' . $d['e164'] . ')' : '') : ($d['e164'] ?: '—'));
+        if ($f['subject'] !== '') { $lines[] = '• Αίτημα: ' . $f['subject']; }
+        $body = "Αίτημα από την AI ρεσεψιόν — κλήση " . $when . " από " . $who . "\n\n"
+            . "ΣΤΟΙΧΕΙΑ ΠΟΥ ΕΔΩΣΕ Ο ΠΕΛΑΤΗΣ\n" . implode("\n", $lines) . "\n\n"
+            . ($core !== '' ? "ΣΥΝΟΨΗ\n" . $core . "\n\n" : '')
+            . ($text !== '' ? "Η ΣΥΝΟΜΙΛΙΑ (απομαγνητοφώνηση)\n" . trim($text) . "\n" : '');
+        $topic = $f['subject'] !== '' ? $f['subject'] : $core;
+        $subject = ($person !== '' ? $person : ($d['e164'] ?: 'Ανώνυμος'))
+            . ($topic !== '' ? ' — ' . mb_substr(preg_replace('/\s+/u', ' ', $topic), 0, 90) : '');
+        $params = ['deptid' => self::DEPT, 'subject' => mb_substr('Ρεσεψιόν: ' . $subject, 0, 140),
             'message' => $body, 'priority' => 'Medium', 'markdown' => false];
         if ($d['clientid'] > 0) { $params['clientid'] = $d['clientid']; }
-        else { $params['name'] = $d['name'] !== '' ? $d['name'] : ('Καλών ' . $d['e164']); $params['email'] = self::NOREPLY; }
+        else { $params['name'] = $person !== '' ? $person : ('Καλών ' . $d['e164']); $params['email'] = self::NOREPLY; }
         if (!function_exists('localAPI')) { throw new \RuntimeException('localAPI δεν είναι διαθέσιμο'); }
         $api = localAPI('OpenTicket', $params);
         if (($api['result'] ?? '') !== 'success') { throw new \RuntimeException('OpenTicket: ' . ($api['message'] ?? 'άγνωστο σφάλμα')); }
@@ -176,6 +185,36 @@ class AiTickets
             } catch (\Throwable $e) { /* το χρονολόγιο δεν χαλάει το ticket */ }
         }
         return $tid;
+    }
+
+    /**
+     * Τα στοιχεία που έδωσε ο καλών, από την επιβεβαίωση της ρεσεψιόν:
+     * «Λοιπόν, {όνομα}, {επιχείρηση}, [{τηλέφωνο},] {θέμα}. Σωστά;» (σταθερή φράση του prompt —
+     * σε αυτήν βασίζεται και το missingFields). Εφεδρεία: οι ερωτοαπαντήσεις «όνομά σας;» / «επιχείρησή σας…».
+     */
+    public static function fields($text)
+    {
+        $t = preg_replace('/\s+/u', ' ', (string) $text);
+        $f = ['name' => '', 'business' => '', 'phone' => '', 'subject' => ''];
+        if (preg_match('/Λοιπόν[,:]?\s*(.{3,400}?)[.;]?\s*Σωστ/su', $t, $m)) {
+            $rest = [];
+            foreach (preg_split('/\s*,\s*/u', trim($m[1], " .;")) as $p) {
+                if ($p === '') { continue; }
+                $digits = preg_replace('/\D/', '', $p);
+                if (strlen($digits) >= 8 && strlen($digits) >= mb_strlen($p) / 2) { if ($f['phone'] === '') { $f['phone'] = $p; } continue; }
+                if ($f['name'] === '' && !$rest) { $f['name'] = $p; }
+                elseif ($f['business'] === '' && !$rest) { $f['business'] = $p; }
+                else { $rest[] = $p; }
+            }
+            $f['subject'] = implode(', ', $rest);
+        }
+        if ($f['name'] === '' && preg_match('/όνομ[άα]\s*σας\s*(?:είναι)?\s*[?;.:]?\s*([^.?!;]{2,60})[.?!;]/iu', $t, $m)) { $f['name'] = trim($m[1]); }
+        if ($f['business'] === '' && preg_match('/επιχείρησ[ήη]\s*σας\s*(?:είναι)?\s*(?:η|το|ο)?\s*[?;:]?\s*([^.?!;,]{2,60})/iu', $t, $m)) { $f['business'] = trim($m[1]); }
+        if ($f['phone'] === '' && preg_match('/(?<!\d)((?:\+?30|0030)?\s*(?:69|2\d)\d(?:[\s-]?\d){7})(?!\d)/u', $t, $m)) { $f['phone'] = trim($m[1]); }
+        /* «ζητάτε να σας καλέσει…» → τρίτο πρόσωπο, για να διαβάζεται σωστά στο ticket */
+        $f['subject'] = preg_replace(['/\bζητάτε\b/u', '/\bσας καλέσει\b/u', '/\bέχετε\b/u'], ['ζητά', 'την/τον καλέσει', 'έχει'], $f['subject']);
+        foreach ($f as $k => $v) { $f[$k] = mb_substr(trim((string) $v, " \t.,;"), 0, 200); }
+        return $f;
     }
 
     /**

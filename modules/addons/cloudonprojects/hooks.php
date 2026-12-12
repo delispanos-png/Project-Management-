@@ -37,6 +37,21 @@ function cloudonprojects_setting($name, $default = '')
     return $v !== null ? $v : $default;
 }
 
+/** Το μήνυμα του ticket ως HTML για το «Ζητούμενο» της εργασίας (απλό κείμενο, ασφαλές). */
+function cloudonprojects_ticket_descr($t)
+{
+    $msg = (string) ($t->message ?? '');
+    $msg = preg_replace('~<\s*(br|/p|/div|/li|/h[1-6])\s*/?>~i', "\n", $msg);
+    $msg = html_entity_decode(strip_tags($msg), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $msg = trim(preg_replace("/\n{3,}/", "\n\n", str_replace("\r", '', $msg)));
+    if (mb_strlen($msg) > 8000) { $msg = mb_substr($msg, 0, 8000) . '…'; }
+    $html = '';
+    foreach (explode("\n", $msg) as $line) {
+        $html .= '<div>' . ($line === '' ? '<br>' : htmlspecialchars($line, ENT_QUOTES, 'UTF-8')) . '</div>';
+    }
+    return $html . '<div><br></div><div><i>Αυτόματο task από ticket #' . htmlspecialchars((string) $t->tid, ENT_QUOTES, 'UTF-8') . '</i></div>';
+}
+
 /* ---- Auto-task από νέο ticket (1.11) ---- */
 add_hook('TicketOpen', 1, function ($vars) {
     if (!cloudonprojects_ready() || cloudonprojects_setting('auto_task', 'on') !== 'on') {
@@ -53,7 +68,7 @@ add_hook('TicketOpen', 1, function ($vars) {
         Capsule::table('mod_cpm_tasks')->where('id', (int) $wpLink['task'])->whereNull('ticketid')->update(['ticketid' => $ticketId]);
         return;
     }
-    $t = Capsule::table('tbltickets')->where('id', $ticketId)->first(['did', 'tid', 'title', 'userid', 'urgency', 'flag']);
+    $t = Capsule::table('tbltickets')->where('id', $ticketId)->first(['did', 'tid', 'title', 'userid', 'urgency', 'flag', 'message']);
     if (!$t) {
         return;
     }
@@ -64,7 +79,8 @@ add_hook('TicketOpen', 1, function ($vars) {
         'project_id' => null,
         'dept_id'    => (int) $t->did,
         'title'      => '[#' . $t->tid . '] ' . mb_substr($t->title, 0, 180),
-        'descr'      => 'Αυτόματο task από ticket #' . $t->tid,
+        /* 11/12/2026: το «Ζητούμενο» φέρνει ό,τι έγραψε/είπε ο πελάτης (πριν: μόνο «Αυτόματο task από ticket #…»). */
+        'descr'      => cloudonprojects_ticket_descr($t),
         'status_id'  => Db::firstStatusId(),
         'priority'   => $prio,
         'ticketid'   => $ticketId,

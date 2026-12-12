@@ -216,6 +216,11 @@ try {
            ticket, γίνεται ticket από εμάς — από το κείμενο της κλήσης. */
         require_once __DIR__ . '/../lib/Book.php';
         require_once __DIR__ . '/../lib/Pbx3cx/AiTickets.php';
+        /* 11/12/2026: κενή ανάθεση ανοιχτού ticket ← υπεύθυνος της εργασίας του (βλ. Db::fillTicketFlags) */
+        try {
+            $ff = \WHMCS\Module\Addon\CloudonProjects\Db::fillTicketFlags();
+            if ($ff) { echo '[' . date('H:i:s') . '] ανάθεση tickets από εργασίες: ' . $ff . "\n"; }
+        } catch (\Throwable $e) { echo 'fillTicketFlags: ' . $e->getMessage() . "\n"; }
         try {
             $an = \WHMCS\Module\Addon\CloudonProjects\AiTickets::sweep();
         } catch (\Throwable $e) {
